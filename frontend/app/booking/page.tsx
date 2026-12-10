@@ -16,7 +16,7 @@ export default function BookingPage() {
               Reserve a <span className={styles.gold}>Table</span>
             </h1>
             <p className={styles.subtitle}>
-              Select an available table and begin your dining experience.
+              Select an available table and ask staff for its six-digit code.
             </p>
           </div>
         </section>
@@ -36,7 +36,7 @@ export default function BookingPage() {
                       <span className={styles.stepNum}>1</span>
                       <div>
                         <strong>Book a Table</strong>
-                        <p>Choose an available table and enter your name.</p>
+                        <p>Choose a table, enter your name, and use the code from staff.</p>
                       </div>
                     </li>
                     <li>
@@ -51,9 +51,9 @@ export default function BookingPage() {
                     <li>
                       <span className={styles.stepNum}>3</span>
                       <div>
-                        <strong>Pay & Enjoy</strong>
+                        <strong>Place & Enjoy</strong>
                         <p>
-                          Complete payment from your table. Easy and seamless!
+                          Place an order from your table and pay cash at the counter.
                         </p>
                       </div>
                     </li>

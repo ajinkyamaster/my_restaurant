@@ -3,10 +3,12 @@ const router = express.Router();
 
 const managerModel = require("../../models/manager");
 const ordersModel = require("../../models/orders");
+const lifecycle = require("../../services/tableLifecycle");
 const { resolveUser, requireRole } = require("../../middleware/auth");
 const { startStaffSession, endStaffSession } = require("../../auth/staffAuth");
 const validate = require("../../utils/validate");
 const { AuthError, ConflictError } = require("../../utils/errors");
+const { withServiceOperation } = require("../../services/dayGate");
 
 // ─── Auth ────────────────────────────────────────────────
 
@@ -52,7 +54,7 @@ router.get("/orders", async (req, res) => {
     res.json({ orders });
 });
 
-router.post("/acceptOrder", async (req, res) => {
+router.post("/acceptOrder", withServiceOperation(async (req, res) => {
     const orderId = validate.objectId(req.body && req.body.orderId, { field: "orderId" });
 
     const result = await ordersModel.acceptOrder(orderId);
@@ -61,6 +63,44 @@ router.post("/acceptOrder", async (req, res) => {
     }
 
     res.json({ success: true });
-});
+}));
+
+router.post("/orders/:id/status", withServiceOperation(async (req, res) => {
+    const id = validate.objectId(req.params.id);
+    const nextStatus = validate.enumValue(req.body && req.body.status,
+        ["PREPARING", "READY", "SERVED"], { field: "status" });
+    const previous = { PREPARING: "ACCEPTED", READY: "PREPARING", SERVED: "READY" }[nextStatus];
+    const result = await ordersModel.updateOrderStatus(id, previous, nextStatus);
+    if (result.matchedCount !== 1) throw new ConflictError(`Order must be ${previous} first`);
+    res.json({ success: true, status: nextStatus });
+}));
+
+router.post("/orders/:id/confirm-cash", withServiceOperation(async (req, res) => {
+    const id = validate.objectId(req.params.id);
+    const result = await ordersModel.confirmCash(id, req.user);
+    if (result.matchedCount !== 1) throw new ConflictError("Cash payment is not pending");
+    res.json({ success: true, status: "CAPTURED" });
+}));
+
+router.post("/orders/:id/void-cash", withServiceOperation(async (req, res) => {
+    const id = validate.objectId(req.params.id);
+    const reason = validate.str(req.body && req.body.reason,
+        { field: "reason", min: 3, max: 200 });
+    const result = await ordersModel.voidCash(id, req.user, reason);
+    if (result.matchedCount !== 1) throw new ConflictError("Cash payment is not pending");
+    res.json({ success: true, status: "VOIDED" });
+}));
+
+router.get("/turnover", async (req, res) => res.json(await lifecycle.getTurnoverDashboard()));
+
+router.post("/tables/:id/booking-code", withServiceOperation(async (req, res) => {
+    const id = validate.objectId(req.params.id);
+    res.json(await lifecycle.issueBookingCode(id));
+}));
+
+router.post("/tables/:id/ready", withServiceOperation(async (req, res) => {
+    const id = validate.objectId(req.params.id);
+    res.json(await lifecycle.markTableReady(id));
+}));
 
 module.exports = router;

@@ -18,22 +18,16 @@ export default function OrdersPage() {
   const [noSession, setNoSession] = useState(false);
 
   useEffect(() => {
+    const loadOrders = () => {
+      fetchOrders()
+        .then((data) => { setOrders(data.orders); setTableNumber(data.tableNumber); })
+        .catch(() => setNoSession(true))
+        .finally(() => setLoading(false));
+    };
     loadOrders();
     const interval = setInterval(loadOrders, 5000);
     return () => clearInterval(interval);
   }, []);
-
-  const loadOrders = async () => {
-    try {
-      const data = await fetchOrders();
-      setOrders(data.orders);
-      setTableNumber(data.tableNumber);
-    } catch {
-      setNoSession(true);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <>

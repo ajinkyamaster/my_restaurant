@@ -12,7 +12,7 @@ Built with a **Next.js** frontend and **Express.js** API backend, deployed as tw
 
 ## Overview
 
-Digitizes the complete dine-in workflow — QR-based table sessions and real-time order management. Designed strictly for on-premise dine-in (no advance/remote booking).
+Digitizes the dine-in workflow with staff-issued booking codes, table sessions, order stages, and predicted table readiness. No advance reservations are offered.
 
 **Three role-based panels:** Customer · Manager · Admin
 
@@ -24,13 +24,7 @@ Digitizes the complete dine-in workflow — QR-based table sessions and real-tim
 ┌──────────────────────┐       ┌──────────────────────┐       ┌──────────────┐
 │   Next.js Frontend   │──────▶│   Express.js API      │──────▶│   MongoDB    │
 │   (Render - Static)  │ JSON  │   (Render - Server)   │       │   (Atlas)    │
-└──────────────────────┘       └──────────┬───────────┘       └──────────────┘
-                                          │
-                                          ▼
-                                ┌──────────────────┐
-                                │  Python FastAPI   │
-                                │  (ML Predictions) │
-                                └──────────────────┘
+└──────────────────────┘       └──────────────────────┘       └──────────────┘
 ```
 
 The frontend was **migrated from server-rendered EJS templates to a Next.js (React) app**. The backend now serves only JSON API endpoints — all EJS views, SSR routes, and view-specific middlewares have been removed.
@@ -41,52 +35,84 @@ The frontend was **migrated from server-rendered EJS templates to a Next.js (Rea
 
 | Layer | Technology |
 |-------|-----------|
-| **Frontend** | Next.js 15 (App Router), React, TypeScript, CSS Modules |
+| **Frontend** | Next.js 16 (App Router), React, TypeScript, CSS Modules |
 | **Backend** | Node.js, Express.js, MongoDB (Mongoose-free, native driver) |
 | **Deployment** | Render (frontend + backend as separate services) |
 | **Auth** | JWT access tokens (15 min) + rotating refresh tokens (7 days), httpOnly cookies |
+
+The backend requires Node.js 20.19 or newer within the Node 20 release line.
 
 ---
 
 ## Customer Panel
 
 ### Table Booking
-- **QR-Based (Primary):** Scan QR on the table → book page auto-fills table number, non-editable. Ensures physical presence.
-- **Manual Entry (Temporary Fallback):** Customer types table number. Will be removed once all tables have QR codes.
+- **QR-Based:** The QR page pre-fills the table number. A manager or admin issues a six-digit code for that available table and gives it to the guest. The code expires after five minutes and is consumed by the first successful booking.
+- **Manual Entry:** The guest may select a table but still needs its staff-issued code. A static QR alone does not prove physical presence.
 
 ### Ordering Flow
 1. Book a table → session created (links customer, table, cart)
 2. Browse digital menu → add items to cart
-3. Review cart → place order → checkout
-4. View order history & payment summary
+3. Review cart → place an order for cash payment at the counter
+4. View order history
 
 ### Payment
-- Currently simulated (redirects to success page)
-- Payment-gateway ready (Razorpay / Stripe / UPI can be plugged in)
+- Checkout creates a `CASH/PENDING` order. The guest pays at the counter; only a manager can mark cash collected. The manager can void an unpaid order with a recorded reason.
+- The customer sees `PAY AT COUNTER` until staff confirms collection. The dashboard counts only confirmed cash as captured revenue. Older demo orders remain labeled `SIMULATED` and do not count as revenue. There is no online card or UPI gateway.
 
 ### End Session
 - Customer ends session after dining
-- Clears cart, orders, customer data & vacates the table
-- Ensures data privacy and table availability accuracy
+- Clears the cart, invalidates the session, and anonymizes the name on its booking and orders.
+- Moves the table to `CLEANING`. Staff must confirm cleaning before it becomes `AVAILABLE` again. Orders remain for reporting.
 
 ---
 
 ## Manager Panel
 
-- Secure login with session-based auth
-- View all active orders across tables
-- Accept/confirm orders (reflected in real-time on customer side)
-- Enables kitchen–service coordination
+- Secure login with JWT access and rotating refresh cookies
+- View orders and advance them through `PLACED → ACCEPTED → PREPARING → READY → SERVED`.
+- View the turnover board with predicted ready times, overdue alerts, and the estimate's data source. The board refreshes every 30 seconds.
+- Issue short-lived booking codes and mark cleaned tables ready.
+- Confirm cash collection or void unpaid cash orders with a reason. Each action records the manager and timestamp and can succeed only once.
 
 ---
 
 ## Admin Panel
 
-- Dashboard with live stats (tables, orders, bookings, revenue)
-- CRUD: menu items & tables
-- View all bookings with active/expired status
+- Dashboard with live stats (available, occupied, cleaning, orders, bookings, captured revenue, cash pending, legacy simulated sales)
+- CRUD: menu items & available tables; occupied/cleaning tables cannot be edited or deleted.
+- View bookings with active, ended, or expired status
 - Manage managers & admins (create, vacate)
-- **End-of-Day Reset:** clears all bookings, orders & sessions
+- **Close Service Day:** waits for in-progress operations, rejects unresolved cash orders, archives bookings and orders without deleting history, closes open sessions, invalidates unused booking codes, and moves occupied tables to cleaning. Archived records are available from `GET /api/admin/archive?limit=50&offset=0` (both collections are paged independently).
+
+---
+
+## Smart Table Turnover
+
+**State machine:** `AVAILABLE → OCCUPIED → CLEANING → AVAILABLE`. Booking requires an available table and a staff-issued code. Ending a session or its three-hour expiry moves the table to cleaning. Only the manager/admin `ready` endpoint returns it to available; time estimates never bypass the cleaning check.
+
+**Prediction method:** `GET /api/manager/turnover` (also available to admins) reads completed visits from the past 90 days, up to 1,000 samples. With three or more visits at a table it uses that table's median dining and cleaning times. Otherwise, with five or more restaurant visits it uses restaurant medians. Otherwise it uses 75 dining minutes and eight cleaning minutes. Samples are bounded to 15–240 dining minutes and 2–30 cleaning minutes before taking medians. The latest order stage can push an occupied table's estimate later; the predicted ready time includes cleaning. The response includes `prediction.basis`, sample count, `minutesUntilReady`, and an overdue alert after ten minutes. These are estimates for staff, not automatic release times.
+
+**API operations:**
+
+| Method | Route | Role | Purpose |
+|---|---|---|---|
+| `GET` | `/api/manager/turnover` or `/api/admin/turnover` | Staff | Table states, predictions, alerts |
+| `POST` | `/api/manager/tables/:id/booking-code` or admin equivalent | Staff | Issue one five-minute code |
+| `POST` | `/api/manager/tables/:id/ready` or admin equivalent | Staff | Confirm cleaning and record a turnover sample |
+| `POST` | `/api/manager/orders/:id/status` | Manager | Advance `PREPARING`, `READY`, or `SERVED` in order |
+| `POST` | `/api/manager/orders/:id/confirm-cash` | Manager | Confirm cash received, atomically and once |
+| `POST` | `/api/manager/orders/:id/void-cash` | Manager | Void unpaid cash with `reason` (3–200 characters) |
+| `POST` | `/api/bookTable` | Customer | Send `name`, `tableNumber`, `bookingCode` |
+| `POST` | `/api/endSession` | Customer | End the session and start cleaning |
+
+The code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before sharing it; a code shared remotely can still be misused during its short lifetime.
+
+The API reconciles expired sessions on startup, every minute, and before table reads or bookings. An expired or orphaned occupied table is sent to cleaning. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
+
+Checkout uses an atomic session claim with a persistent checkout ID. A unique order index prevents duplicate inserts; if an order insert succeeds but completion fails, retry finds the same order and finishes the session. Cart writes use a version check and are rejected during checkout. A cash payment remains pending until a manager attests that money was collected; the app does not process online payments.
+
+Day close uses one MongoDB control document as a gate. Booking, checkout, session end, staff table actions, and order updates increment an in-flight counter only while the gate is open. Day close atomically switches it to closing, waits for those operations to finish, and then archives. New actions receive HTTP 409 during the close. If a checkout lock is left by an interrupted request, retry that checkout before closing the day. If a process dies during day close, the gate fails closed; restore service only after checking the interrupted archive and the `serviceControl` document.
 
 ---
 
@@ -102,7 +128,7 @@ my_restaurant/
 │   ├── customer/api.js       # /api/* routes
 │   ├── admin/api.js          # /api/admin/* routes
 │   └── manager/api.js        # /api/manager/* routes
-├── models/                   # MongoDB data access (unchanged)
+├── models/                   # MongoDB data access
 ├── auth/                     # JWT signing, refresh-token rotation, CSRF
 ├── middleware/               # Auth guards (role + account re-validation)
 ├── services/                 # Table-session helpers
@@ -131,6 +157,7 @@ npm run dev          # Starts Next.js on :3000
 
 # End-to-end security suite (boots the real API on an in-memory MongoDB)
 npm run test:security
+npm run test:turnover
 ```
 
 Create a `.env` in root (see `.env.example`):
@@ -144,6 +171,10 @@ Generate a signing secret with:
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 ```
+
+For a new database, create its first admin once with `BOOTSTRAP_ADMIN_USERNAME` and
+`BOOTSTRAP_ADMIN_PASSWORD` (8–128 characters) set in the environment, then run
+`npm run bootstrap:admin`. The command refuses to run if an admin already exists.
 
 Auth model: a 15-minute JWT access token plus an opaque 7-day refresh token, both in
 httpOnly cookies. Refresh tokens are stored hashed in MongoDB, rotated on every use, and
@@ -169,9 +200,13 @@ Two separate Render Web Services from the same GitHub repo:
 | Service | Key | Value |
 |---------|-----|-------|
 | Backend | `NODE_ENV` | `production` |
+| Backend | `MONGO_URI` | MongoDB Atlas connection string |
+| Backend | `DB_NAME` | Database name |
 | Backend | `JWT_SECRET` | 48+ random characters (never reuse the old `SESSION_SECRET`) |
 | Backend | `FRONTEND_URL` | `https://your-frontend.onrender.com` |
 | Frontend | `NEXT_PUBLIC_API_URL` | `https://your-backend.onrender.com` |
+
+Before deploying this schema migration against an existing database, take a MongoDB backup. Startup migrates legacy table/session fields, drops the old active-session TTL index, and creates unique indexes; pre-existing duplicate usernames, table numbers, checkout IDs, or turnover samples must be resolved if an index build fails. Test the deployed API and staff workflow with a test table before using it for service.
 
 ---
 
@@ -182,7 +217,6 @@ Two separate Render Web Services from the same GitHub repo:
 - Backend serves pure JSON API — no server-rendered views
 - Cross-site cookie support for split deployments
 - JWT auth for all three panels: 15-minute access token + rotating refresh token
-- 65-check end-to-end security suite (`npm run test:security`) covering CSRF, JWT forgery,
+- 61-check end-to-end security suite (`npm run test:security`) covering CSRF, JWT forgery,
   refresh replay, NoSQL injection, price tampering, IDOR and booking/checkout races
-- Payment-gateway-ready architecture
-- End-of-day reset for data cleanliness
+- Idempotent cash-at-counter checkout, staff-confirmed cleaning, and archive-based day close

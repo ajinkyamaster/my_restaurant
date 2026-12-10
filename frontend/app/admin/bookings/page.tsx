@@ -45,7 +45,7 @@ export default function AdminBookingsPage() {
         <div className={styles.statCard}>
           <div className={styles.statIcon}>⏰</div>
           <div className={styles.statValue}>{bookings.length - active}</div>
-          <div className={styles.statLabel}>Expired</div>
+          <div className={styles.statLabel}>Closed</div>
         </div>
       </div>
 

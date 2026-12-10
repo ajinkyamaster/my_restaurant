@@ -1,4 +1,5 @@
 const { ObjectId } = require("mongodb");
+const crypto = require("crypto");
 const { getDb } = require("../data/database");
 
 const COLLECTION = "tableSessions";
@@ -19,6 +20,7 @@ const create = async ({ tableId, tableNumber, customerName, ttlMs }) => {
         tableNumber,
         customerName,
         cart: [],
+        cartVersion: 0,
         status: "active",
         checkoutLock: false,
         createdAt: now,
@@ -35,18 +37,20 @@ const findById = async (id) => {
     return db.collection(COLLECTION).findOne({ _id: new ObjectId(id) });
 };
 
-const setCart = async (id, cart) => {
+const setCart = async (id, cart, expectedVersion) => {
     const db = getDb();
     return db.collection(COLLECTION).findOneAndUpdate(
-        { _id: new ObjectId(id), status: "active" },
-        { $set: { cart, updatedAt: new Date() } },
+        { _id: new ObjectId(id), status: "active", checkoutLock: false,
+            expiresAt: { $gt: new Date() },
+            cartVersion: expectedVersion },
+        { $set: { cart, updatedAt: new Date() }, $inc: { cartVersion: 1 } },
         { returnDocument: "after" }
     );
 };
 
 /**
  * Atomically take ownership of a checkout. Only one request can succeed, which
- * makes the Pay button idempotent against double clicks and retries.
+ * makes order placement safe against double clicks and retries.
  */
 const claimForCheckout = async (id) => {
     const db = getDb();
@@ -54,10 +58,12 @@ const claimForCheckout = async (id) => {
         {
             _id: new ObjectId(id),
             status: "active",
+            expiresAt: { $gt: new Date() },
             checkoutLock: { $ne: true },
             "cart.0": { $exists: true }
         },
-        { $set: { checkoutLock: true, checkoutStartedAt: new Date() } },
+        { $set: { checkoutLock: true, checkoutStartedAt: new Date(),
+            checkoutId: crypto.randomUUID() } },
         { returnDocument: "after" }
     );
 };
@@ -66,21 +72,25 @@ const releaseCheckout = async (id) => {
     const db = getDb();
     return db.collection(COLLECTION).updateOne(
         { _id: new ObjectId(id) },
-        { $set: { checkoutLock: false, updatedAt: new Date() } }
+        { $set: { checkoutLock: false, updatedAt: new Date() },
+            $unset: { checkoutId: "", checkoutStartedAt: "" } }
     );
 };
 
-const completeCheckout = async (id) => {
+const completeCheckout = async (id, checkoutId) => {
     const db = getDb();
     return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(id) },
+        { _id: new ObjectId(id), checkoutId, checkoutLock: true },
         {
             $set: {
                 cart: [],
                 checkoutLock: false,
                 lastCheckoutAt: new Date(),
+                lastCheckoutId: checkoutId,
                 updatedAt: new Date()
-            }
+            },
+            $unset: { checkoutId: "", checkoutStartedAt: "" },
+            $inc: { cartVersion: 1 }
         }
     );
 };
@@ -88,8 +98,10 @@ const completeCheckout = async (id) => {
 const end = async (id) => {
     const db = getDb();
     return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(id) },
-        { $set: { status: "ended", cart: [], endedAt: new Date(), updatedAt: new Date() } }
+        { _id: new ObjectId(id), status: "active", checkoutLock: false },
+        { $set: { status: "ended", cart: [], endedAt: new Date(), updatedAt: new Date(),
+            purgeAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) },
+            $unset: { customerName: "" } }
     );
 };
 
@@ -101,10 +113,25 @@ const countActiveForTable = async (tableId, excludeId) => {
     return db.collection(COLLECTION).countDocuments(filter);
 };
 
-const clearAll = async () => {
-    const db = getDb();
-    return db.collection(COLLECTION).deleteMany({});
-};
+const expire = async (id) => getDb().collection(COLLECTION).findOneAndUpdate(
+    { _id: new ObjectId(id), status: "active", checkoutLock: false,
+        expiresAt: { $lte: new Date() } },
+    { $set: { status: "expired", cart: [], endedAt: new Date(),
+        purgeAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) },
+        $unset: { customerName: "" } },
+    { returnDocument: "before" }
+);
+
+const findExpired = async () => getDb().collection(COLLECTION).find({
+    status: "active", expiresAt: { $lte: new Date() }
+}).limit(100).toArray();
+
+const closeAllActive = async () => getDb().collection(COLLECTION).updateMany(
+    { status: "active", checkoutLock: false },
+    { $set: { status: "ended", cart: [], endedAt: new Date(),
+        purgeAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) },
+        $unset: { customerName: "" } }
+);
 
 module.exports = {
     create,
@@ -115,5 +142,7 @@ module.exports = {
     completeCheckout,
     end,
     countActiveForTable,
-    clearAll
+    expire,
+    findExpired,
+    closeAllActive
 };

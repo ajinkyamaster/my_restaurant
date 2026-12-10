@@ -33,7 +33,6 @@ export default function AdminMenuPage() {
   const [editPrice, setEditPrice] = useState("");
 
   const load = useCallback(() => {
-    setLoading(true);
     fetchAdminMenu()
       .then((data) => setItems(data.menuItems))
       .catch((e) => setError(e.message))

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { managerLogin } from "@/utils/managerApi";
 import Footer from "@/components/Footer";
 import styles from "./page.module.css";
@@ -83,7 +84,7 @@ export default function ManagerLoginPage() {
           </form>
 
           <div className={styles.backLink}>
-            <a href="/">← Back to Home</a>
+            <Link href="/">← Back to Home</Link>
           </div>
         </div>
       </div>

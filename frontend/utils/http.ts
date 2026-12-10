@@ -40,7 +40,6 @@ async function refreshAccessToken(): Promise<boolean> {
   return refreshInFlight;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function request(
   base: string,
   endpoint: string,

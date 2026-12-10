@@ -22,8 +22,13 @@ export default function MenuPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    loadMenu();
-    loadCart();
+    fetchMenu()
+      .then(setMenuItems)
+      .catch(() => setError("Failed to load menu. Please try again."))
+      .finally(() => setLoading(false));
+    fetchCart()
+      .then((data) => { setCartItems(data.cart); setCartTotal(data.grandTotal); })
+      .catch(() => {});
   }, []);
 
   const loadMenu = async () => {
@@ -34,16 +39,6 @@ export default function MenuPage() {
       setError("Failed to load menu. Please try again.");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadCart = async () => {
-    try {
-      const data = await fetchCart();
-      setCartItems(data.cart);
-      setCartTotal(data.grandTotal);
-    } catch {
-      // No session — cart empty
     }
   };
 

@@ -13,6 +13,7 @@ const jwtLib = require("./auth/jwt");
 const { corsOptions } = require("./config/cors");
 const { ensureCsrfToken, csrfProtection } = require("./auth/csrf");
 const { AppError } = require("./utils/errors");
+const lifecycle = require("./services/tableLifecycle");
 
 const app = express();
 
@@ -78,9 +79,22 @@ const refreshLimiter = rateLimit({
     message: { error: "Too many token refreshes" }
 });
 
+const bookingLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { error: "Too many booking attempts" }
+});
+
 // ─── Public utility endpoints ────────────────────────────
-app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", uptime: Math.round(process.uptime()) });
+app.get("/api/health", async (req, res) => {
+    try {
+        await db.getDb().command({ ping: 1 });
+        res.json({ status: "ok", uptime: Math.round(process.uptime()) });
+    } catch {
+        res.status(503).json({ status: "unavailable" });
+    }
 });
 
 app.get("/api/csrf", (req, res) => {
@@ -96,6 +110,7 @@ const managerApiRoutes = require("./routes/manager/api");
 app.use("/api/admin/login", loginLimiter);
 app.use("/api/manager/login", loginLimiter);
 app.use("/api/auth/refresh", refreshLimiter);
+app.use("/api/bookTable", bookingLimiter);
 app.use("/api", apiLimiter);
 
 app.use("/api/auth", authApiRoutes);
@@ -155,12 +170,20 @@ async function start() {
     }
 
     await db.connectToDb();
+    await lifecycle.reconcileExpiredSessions();
+
+    const reconcileTimer = setInterval(() => {
+        lifecycle.reconcileExpiredSessions().catch((error) =>
+            console.error("[tables] reconciliation failed:", error.message));
+    }, 60000);
+    reconcileTimer.unref();
 
     const server = app.listen(PORT, "0.0.0.0", () => {
         console.log(`Server running on port ${PORT}`);
     });
 
     const shutdown = (signal) => {
+        clearInterval(reconcileTimer);
         console.log(`Received ${signal}, closing server…`);
         server.close(async () => {
             await db.closeDb().catch(() => {});

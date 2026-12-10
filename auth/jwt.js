@@ -22,7 +22,7 @@ let ephemeralDevSecret = null;
  * In development an ephemeral secret keeps `npm run dev` working.
  */
 function getSecret() {
-    const configured = process.env.JWT_SECRET || process.env.SESSION_SECRET;
+    const configured = process.env.JWT_SECRET;
     if (typeof configured === "string" && configured.length >= 32) {
         return configured;
     }
@@ -138,6 +138,7 @@ function clearTableCookie(res) {
 }
 
 module.exports = {
+    getSecret,
     ACCESS_TTL_SECONDS,
     REFRESH_TTL_MS,
     TABLE_TTL_MS,

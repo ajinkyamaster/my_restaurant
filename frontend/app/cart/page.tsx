@@ -21,21 +21,15 @@ export default function CartPage() {
   const [noSession, setNoSession] = useState(false);
 
   useEffect(() => {
-    loadCart();
+    fetchCart()
+      .then((data) => {
+        setCart(data.cart);
+        setGrandTotal(data.grandTotal);
+        setTableNumber(data.tableNumber ?? null);
+      })
+      .catch(() => setNoSession(true))
+      .finally(() => setLoading(false));
   }, []);
-
-  const loadCart = async () => {
-    try {
-      const data = await fetchCart();
-      setCart(data.cart);
-      setGrandTotal(data.grandTotal);
-      setTableNumber(data.tableNumber ?? null);
-    } catch {
-      setNoSession(true);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleRemove = async (menuItemId: string) => {
     try {

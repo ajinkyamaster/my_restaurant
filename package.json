@@ -8,7 +8,7 @@
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.3",
-    "mongodb": "^7.0.0"
+    "mongodb": "^7.10.0"
   },
   "name": "my_resaturant",
   "version": "1.0.0",
@@ -17,17 +17,19 @@
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
-    "test:security": "node test/security.e2e.js"
+    "bootstrap:admin": "node scripts/bootstrap-admin.js",
+    "test:security": "node test/security.e2e.js",
+    "test:turnover": "node test/turnover.e2e.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
-    "mongodb-memory-server": "^11.4.0",
-    "nodemon": "^3.1.14"
+    "mongodb-memory-server": "12.0.0",
+    "nodemon": "3.1.11"
   },
   "engines": {
-    "node": "20.x"
+    "node": ">=20.19.0 <21"
   }
 }

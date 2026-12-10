@@ -9,11 +9,14 @@ import styles from "../admin.module.css";
 interface DashboardStats {
   totalTables: number;
   occupiedTables: number;
+  cleaningTables: number;
   totalMenuItems: number;
   totalBookings: number;
   totalOrders: number;
   totalManagers: number;
   totalRevenue: number;
+  pendingCash: number;
+  simulatedSales: number;
 }
 
 export default function AdminDashboardPage() {
@@ -24,7 +27,6 @@ export default function AdminDashboardPage() {
   const [msg, setMsg] = useState("");
 
   const load = () => {
-    setLoading(true);
     fetchDashboard()
       .then((data) => setStats(data.stats))
       .catch((e) => setError(e.message))
@@ -34,7 +36,7 @@ export default function AdminDashboardPage() {
   useEffect(load, []);
 
   const handleReset = async () => {
-    if (!confirm("End of Day Reset will clear all bookings, orders, and mark all tables vacant. Proceed?")) return;
+    if (!confirm("Close the service day? Orders and bookings will be archived. Occupied tables will need cleaning confirmation.")) return;
     setResetting(true);
     setMsg("");
     try {
@@ -69,6 +71,11 @@ export default function AdminDashboardPage() {
               <div className={styles.statLabel}>Occupied</div>
             </div>
             <div className={styles.statCard}>
+              <div className={styles.statIcon}>🧹</div>
+              <div className={styles.statValue}>{stats.cleaningTables}</div>
+              <div className={styles.statLabel}>Cleaning</div>
+            </div>
+            <div className={styles.statCard}>
               <div className={styles.statIcon}>🍽️</div>
               <div className={styles.statValue}>{stats.totalMenuItems}</div>
               <div className={styles.statLabel}>Menu Items</div>
@@ -91,7 +98,17 @@ export default function AdminDashboardPage() {
             <div className={styles.statCard}>
               <div className={styles.statIcon}>💰</div>
               <div className={styles.statValue}>₹{stats.totalRevenue.toLocaleString()}</div>
-              <div className={styles.statLabel}>Total Revenue</div>
+              <div className={styles.statLabel}>Captured Revenue</div>
+            </div>
+            <div className={styles.statCard}>
+              <div className={styles.statIcon}>🧾</div>
+              <div className={styles.statValue}>₹{stats.pendingCash.toLocaleString()}</div>
+              <div className={styles.statLabel}>Cash Pending</div>
+            </div>
+            <div className={styles.statCard}>
+              <div className={styles.statIcon}>🧪</div>
+              <div className={styles.statValue}>₹{stats.simulatedSales.toLocaleString()}</div>
+              <div className={styles.statLabel}>Simulated Sales</div>
             </div>
           </div>
 
@@ -137,7 +154,7 @@ export default function AdminDashboardPage() {
               disabled={resetting}
               className={styles.resetBtn}
             >
-              {resetting ? "Resetting…" : "🔁 End of Day Reset"}
+              {resetting ? "Closing…" : "🔁 Close Service Day"}
             </button>
           </div>
         </>

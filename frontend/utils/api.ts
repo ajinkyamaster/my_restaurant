@@ -36,5 +36,5 @@ export const processCheckout = () => post("/checkout");
 
 // Tables & Booking
 export const fetchTables = () => get("/tables");
-export const bookTable = (name: string, tableNumber: number) =>
-  post("/bookTable", { name, tableNumber });
+export const bookTable = (name: string, tableNumber: number, bookingCode: string) =>
+  post("/bookTable", { name, tableNumber, bookingCode });

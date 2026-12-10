@@ -37,7 +37,6 @@ export default function AdminManagersPage() {
   const [vacUsername, setVacUsername] = useState("");
 
   const load = useCallback(() => {
-    setLoading(true);
     fetchManagers()
       .then((data) => setManagers(data.managers))
       .catch((e) => setError(e.message))

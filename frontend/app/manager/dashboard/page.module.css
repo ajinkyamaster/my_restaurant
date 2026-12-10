@@ -255,6 +255,43 @@
   background: linear-gradient(135deg, var(--gold-light), var(--gold));
 }
 
+.turnoverSection {
+  margin-bottom: var(--space-xl);
+}
+
+.turnoverSection h2 {
+  font-family: var(--font-heading);
+  color: var(--text-primary);
+  margin-bottom: 0.3rem;
+}
+
+.turnoverSection > p {
+  color: var(--text-muted);
+  margin-bottom: var(--space-md);
+}
+
+.turnoverGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--space-md);
+}
+
+.turnoverCard {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  color: var(--text-secondary);
+}
+
+.turnoverCard p { margin: 0.55rem 0; }
+.turnoverCard small { color: var(--text-muted); }
+.turnoverCard .acceptBtn { border-radius: var(--radius-md); margin: 0.5rem 0; }
+.turnoverTop { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-primary); }
+.turnoverTop span { color: var(--gold); font-size: 0.8rem; }
+.tableCode { color: var(--gold-light); font-weight: 700; font-size: 1.25rem; }
+.overdue { color: var(--red-light); font-weight: 700; }
+
 /* ── Empty ────────────────────────────────────────────── */
 .empty {
   text-align: center;

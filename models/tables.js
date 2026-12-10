@@ -2,126 +2,85 @@ const { ObjectId } = require("mongodb");
 const { getDb } = require("../data/database");
 
 const COLLECTION = "tables";
+const STATES = Object.freeze({ AVAILABLE: "AVAILABLE", OCCUPIED: "OCCUPIED", CLEANING: "CLEANING" });
 
-const addTable = async (tableData) => {
-    const db = getDb();
-    return db.collection(COLLECTION).insertOne({
-        tableNumber: tableData.tableNumber,
-        capacity: tableData.capacity,
-        isVacant: true,
-        createdAt: new Date()
-    });
-};
+const addTable = async ({ tableNumber, capacity }) => getDb().collection(COLLECTION).insertOne({
+    tableNumber, capacity, state: STATES.AVAILABLE, isVacant: true, createdAt: new Date()
+});
 
-const deleteTable = async (id) => {
-    const db = getDb();
-    return db.collection(COLLECTION).deleteOne({
-        _id: new ObjectId(id)
-    });
-};
+const getAllTables = async () => getDb().collection(COLLECTION).find({}, {
+    projection: { bookingCodeHash: 0 }
+}).sort({ tableNumber: 1 }).toArray();
 
-const getVacantTable = async () => {
-    const db = getDb();
-    return db.collection(COLLECTION).findOne({ isVacant: true });
-};
+const getPublicTables = async () => getDb().collection(COLLECTION).find({}, {
+    projection: { tableNumber: 1, capacity: 1, state: 1, isVacant: 1 }
+}).sort({ tableNumber: 1 }).toArray();
 
-const markTableOccupied = async (tableId) => {
-    const db = getDb();
-    return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(tableId) },
-        { $set: { isVacant: false } }
-    );
-};
+const getTableById = async (id) => getDb().collection(COLLECTION).findOne({ _id: new ObjectId(id) });
+const getTableByNumber = async (number) => getDb().collection(COLLECTION).findOne({ tableNumber: number });
 
-/**
- * Look up a table by number only when it is vacant.
- * Admin "booking status" derivation uses this as a vacancy probe.
- */
-const getTableByTableNumber = async (tableNumber) => {
-    const db = getDb();
-    return db.collection(COLLECTION).findOne({
-        isVacant: true,
-        tableNumber: Number(tableNumber)
-    });
-};
+const issueBookingCode = async (id, hash, expiresAt) => getDb().collection(COLLECTION).updateOne(
+    { _id: new ObjectId(id), state: STATES.AVAILABLE, isVacant: true },
+    { $set: { bookingCodeHash: hash, bookingCodeExpiresAt: expiresAt } }
+);
 
-/**
- * Atomically claim a vacant table.
- *
- * findOne + updateOne is a race: two customers can both observe the table as
- * vacant. A single conditional findOneAndUpdate guarantees exactly one winner.
- */
-const claimVacantTable = async (tableNumber) => {
-    const db = getDb();
-    return db.collection(COLLECTION).findOneAndUpdate(
-        { tableNumber: Number(tableNumber), isVacant: true },
-        { $set: { isVacant: false, occupiedAt: new Date() } },
-        { returnDocument: "after" }
-    );
-};
+/** The code and vacancy are consumed in one atomic write. */
+const claimVacantTable = async (number, hash) => getDb().collection(COLLECTION).findOneAndUpdate(
+    {
+        tableNumber: number, state: STATES.AVAILABLE, isVacant: true,
+        bookingCodeHash: hash, bookingCodeExpiresAt: { $gt: new Date() }
+    },
+    {
+        $set: { state: STATES.OCCUPIED, isVacant: false, occupiedAt: new Date() },
+        $unset: { bookingCodeHash: "", bookingCodeExpiresAt: "", cleaningStartedAt: "" }
+    },
+    { returnDocument: "after" }
+);
 
-const releaseTable = async (tableId) => {
-    const db = getDb();
-    return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(tableId) },
-        { $set: { isVacant: true }, $unset: { occupiedAt: "" } }
-    );
-};
+/** Only booking failure compensation may return directly to AVAILABLE. */
+const releaseFailedClaim = async (id, occupiedAt) => getDb().collection(COLLECTION).updateOne(
+    { _id: new ObjectId(id), state: STATES.OCCUPIED, occupiedAt },
+    { $set: { state: STATES.AVAILABLE, isVacant: true }, $unset: { occupiedAt: "" } }
+);
 
-const getAllTables = async () => {
-    const db = getDb();
-    return db.collection(COLLECTION).find({}).sort({ tableNumber: 1 }).toArray();
-};
+const startCleaning = async (id) => getDb().collection(COLLECTION).findOneAndUpdate(
+    { _id: new ObjectId(id), state: STATES.OCCUPIED },
+    { $set: { state: STATES.CLEANING, isVacant: false, cleaningStartedAt: new Date() } },
+    { returnDocument: "after" }
+);
 
-const getTableById = async (id) => {
-    const db = getDb();
-    return db.collection(COLLECTION).findOne({
-        _id: new ObjectId(id)
-    });
-};
+const markReady = async (id) => getDb().collection(COLLECTION).findOneAndUpdate(
+    { _id: new ObjectId(id), state: STATES.CLEANING },
+    {
+        $set: { state: STATES.AVAILABLE, isVacant: true, readyAt: new Date() },
+        $unset: { occupiedAt: "", cleaningStartedAt: "" }
+    },
+    { returnDocument: "before" }
+);
 
-const updateTable = async (id, tableNumber, capacity, isVacant) => {
-    const db = getDb();
-    return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(id) },
-        {
-            $set: {
-                tableNumber: Number(tableNumber),
-                capacity: Number(capacity),
-                isVacant: Boolean(isVacant)
-            }
-        }
-    );
-};
+/** Generic edits cannot change occupancy. The conditional prevents a booking race. */
+const updateTable = async (id, tableNumber, capacity) => getDb().collection(COLLECTION).updateOne(
+    { _id: new ObjectId(id), state: STATES.AVAILABLE, isVacant: true },
+    { $set: { tableNumber, capacity },
+        $unset: { bookingCodeHash: "", bookingCodeExpiresAt: "" } }
+);
 
-const markTableVacant = async (tableId) => {
-    const db = getDb();
-    return db.collection(COLLECTION).updateOne(
-        { _id: new ObjectId(tableId) },
-        { $set: { isVacant: true }, $unset: { occupiedAt: "" } }
-    );
-};
+const deleteTable = async (id) => getDb().collection(COLLECTION).deleteOne({
+    _id: new ObjectId(id), state: STATES.AVAILABLE, isVacant: true
+});
 
-const markAllTablesVacant = async () => {
-    const db = getDb();
-    return db.collection(COLLECTION).updateMany(
-        {},
-        { $set: { isVacant: true }, $unset: { occupiedAt: "" } }
-    );
-};
+const startCleaningAllOccupied = async () => getDb().collection(COLLECTION).updateMany(
+    { state: STATES.OCCUPIED },
+    { $set: { state: STATES.CLEANING, isVacant: false, cleaningStartedAt: new Date() } }
+);
+
+const invalidateBookingCodes = async () => getDb().collection(COLLECTION).updateMany(
+    { bookingCodeHash: { $exists: true } },
+    { $unset: { bookingCodeHash: "", bookingCodeExpiresAt: "" } }
+);
 
 module.exports = {
-    addTable,
-    deleteTable,
-    getVacantTable,
-    markTableOccupied,
-    getTableByTableNumber,
-    claimVacantTable,
-    releaseTable,
-    markTableVacant,
-
-    getAllTables,
-    getTableById,
-    updateTable,
-    markAllTablesVacant
+    STATES, addTable, getAllTables, getPublicTables, getTableById, getTableByNumber,
+    issueBookingCode, claimVacantTable, releaseFailedClaim, startCleaning, markReady,
+    updateTable, deleteTable, startCleaningAllOccupied, invalidateBookingCodes
 };

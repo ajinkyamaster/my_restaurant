@@ -9,11 +9,14 @@ const bookingsModel = require("../../models/bookings");
 const ordersModel = require("../../models/orders");
 const managerModel = require("../../models/manager");
 const tableSessions = require("../../models/tableSessions");
+const lifecycle = require("../../services/tableLifecycle");
+const { getDb } = require("../../data/database");
 
 const { resolveUser, requireRole } = require("../../middleware/auth");
 const { startStaffSession, endStaffSession } = require("../../auth/staffAuth");
 const validate = require("../../utils/validate");
 const { AuthError, NotFoundError, ConflictError } = require("../../utils/errors");
+const dayGate = require("../../services/dayGate");
 
 // ─── Auth ────────────────────────────────────────────────
 
@@ -55,6 +58,7 @@ router.use(requireRole("admin"));
 
 // ─── Dashboard ───────────────────────────────────────────
 router.get("/dashboard", async (req, res) => {
+  await lifecycle.reconcileExpiredSessions();
   const [tables, menuItems, bookings, orders, managers] = await Promise.all([
     tablesModel.getAllTables(),
     menuModel.getAllMenuItems(),
@@ -63,21 +67,30 @@ router.get("/dashboard", async (req, res) => {
     managerModel.getAllManagers()
   ]);
 
-  const occupiedTables = tables.filter((t) => !t.isVacant).length;
+  const occupiedTables = tables.filter((t) => t.state === tablesModel.STATES.OCCUPIED).length;
+  const cleaningTables = tables.filter((t) => t.state === tablesModel.STATES.CLEANING).length;
 
   // Orders store `grandTotal`. Reading a non-existent `totalAmount` reported ₹0.
-  const totalRevenue = orders.reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
+  const totalRevenue = orders.filter((o) => o.payment?.status === "CAPTURED")
+    .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
+  const simulatedSales = orders.filter((o) => o.payment?.mode === "SIMULATED")
+    .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
+  const pendingCash = orders.filter((o) => o.payment?.mode === "CASH" && o.payment?.status === "PENDING")
+    .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
 
   res.json({
     admin: { id: req.user.id, username: req.user.username },
     stats: {
       totalTables: tables.length,
       occupiedTables,
+      cleaningTables,
       totalMenuItems: menuItems.length,
       totalBookings: bookings.length,
       totalOrders: orders.length,
       totalManagers: managers.length,
-      totalRevenue: Math.round(totalRevenue * 100) / 100
+      totalRevenue: Math.round(totalRevenue * 100) / 100,
+      pendingCash: Math.round(pendingCash * 100) / 100,
+      simulatedSales: Math.round(simulatedSales * 100) / 100
     }
   });
 });
@@ -118,6 +131,7 @@ router.post("/menu/delete", async (req, res) => {
 
 // ─── Tables ──────────────────────────────────────────────
 router.get("/tables", async (req, res) => {
+  await lifecycle.reconcileExpiredSessions();
   const tables = await tablesModel.getAllTables();
   res.json({ tables });
 });
@@ -155,10 +169,12 @@ router.post("/tables/update", async (req, res) => {
     min: 1,
     max: 100
   });
-  const isVacant = validate.boolean(req.body && req.body.isVacant, { field: "isVacant" });
-
-  const result = await tablesModel.updateTable(id, tableNumber, capacity, isVacant);
-  if (result.matchedCount === 0) throw new NotFoundError("Table not found");
+  if (req.body && req.body.isVacant !== undefined &&
+      !validate.boolean(req.body.isVacant, { field: "isVacant" })) {
+    throw new ConflictError("Use the cleaning workflow to change availability");
+  }
+  const result = await tablesModel.updateTable(id, tableNumber, capacity);
+  if (result.matchedCount === 0) throw new ConflictError("Table is occupied, cleaning, or missing");
 
   res.json({ success: true });
 });
@@ -167,26 +183,50 @@ router.post("/tables/delete", async (req, res) => {
   const id = validate.objectId(req.body && req.body.id);
 
   const result = await tablesModel.deleteTable(id);
-  if (result.deletedCount === 0) throw new NotFoundError("Table not found");
+  if (result.deletedCount === 0) throw new ConflictError("Table is occupied, cleaning, or missing");
 
   res.json({ success: true });
 });
 
 // ─── Bookings ────────────────────────────────────────────
 router.get("/bookings", async (req, res) => {
+  await lifecycle.reconcileExpiredSessions();
   const bookings = await bookingsModel.getAllBookings();
-  const tables = await tablesModel.getAllTables();
-  const occupied = new Set(
-    tables.filter((t) => !t.isVacant).map((t) => t.tableNumber)
-  );
 
   const bookingsWithStatus = bookings.map((booking) => ({
     ...booking,
-    status: occupied.has(booking.tableNumber) ? "Booking Active" : "Booking Expired"
+    status: booking.status === "ACTIVE" ? "Booking Active" :
+      booking.status === "EXPIRED" ? "Booking Expired" : "Booking Ended"
   }));
 
   res.json({ bookings: bookingsWithStatus });
 });
+
+router.get("/turnover", async (req, res) => res.json(await lifecycle.getTurnoverDashboard()));
+
+router.get("/archive", async (req, res) => {
+  const limit = req.query.limit === undefined ? 50 : validate.int(req.query.limit,
+    { field: "limit", min: 1, max: 100 });
+  const offset = req.query.offset === undefined ? 0 : validate.int(req.query.offset,
+    { field: "offset", min: 0, max: 100000 });
+  const [orders, bookings] = await Promise.all([
+    getDb().collection("orders").find({ archivedAt: { $exists: true } })
+      .sort({ archivedAt: -1, _id: -1 }).skip(offset).limit(limit).toArray(),
+    getDb().collection("bookings").find({ archivedAt: { $exists: true } })
+      .sort({ archivedAt: -1, _id: -1 }).skip(offset).limit(limit).toArray()
+  ]);
+  res.json({ orders, bookings, limit, offset });
+});
+
+router.post("/tables/:id/booking-code", dayGate.withServiceOperation(async (req, res) => {
+  const id = validate.objectId(req.params.id);
+  res.json(await lifecycle.issueBookingCode(id));
+}));
+
+router.post("/tables/:id/ready", dayGate.withServiceOperation(async (req, res) => {
+  const id = validate.objectId(req.params.id);
+  res.json(await lifecycle.markTableReady(id));
+}));
 
 // ─── Managers ────────────────────────────────────────────
 router.get("/managers", async (req, res) => {
@@ -230,13 +270,28 @@ router.post("/admins/create", async (req, res) => {
 
 // ─── Reset ───────────────────────────────────────────────
 router.post("/reset", async (req, res) => {
-  await bookingsModel.clearAllBookings();
-  await tablesModel.markAllTablesVacant();
-  await ordersModel.clearAllOrders();
-  // Drop open dine-in sessions too, otherwise a stale customer session keeps
-  // ordering into the "new day" and can vacate a table someone else just took.
-  await tableSessions.clearAll();
-  res.json({ success: true });
+  await dayGate.beginClose();
+  let completed = false;
+  try {
+    await dayGate.waitForOperations();
+    const pending = await getDb().collection("tableSessions").countDocuments({
+      status: "active", checkoutLock: true
+    });
+    if (pending) throw new ConflictError("Wait for in-progress checkouts before closing the day");
+    const unpaid = await getDb().collection("orders").countDocuments({
+      archivedAt: { $exists: false }, "payment.mode": "CASH", "payment.status": "PENDING"
+    });
+    if (unpaid) throw new ConflictError("Confirm or void pending cash orders before closing the day");
+    await tableSessions.closeAllActive();
+    await bookingsModel.archiveAll();
+    await ordersModel.archiveAll();
+    await tablesModel.startCleaningAllOccupied();
+    await tablesModel.invalidateBookingCodes();
+    completed = true;
+  } finally {
+    await dayGate.endClose(completed);
+  }
+  res.json({ success: true, message: "Day archived; occupied tables require cleaning confirmation" });
 });
 
 module.exports = router;

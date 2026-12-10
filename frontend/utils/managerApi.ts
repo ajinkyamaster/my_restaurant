@@ -21,3 +21,11 @@ export const fetchManagerOrders = () => get("/orders");
 
 // Accept order
 export const acceptOrder = (orderId: string) => post("/acceptOrder", { orderId });
+export const advanceOrder = (orderId: string, status: "PREPARING" | "READY" | "SERVED") =>
+  post(`/orders/${orderId}/status`, { status });
+export const confirmCash = (orderId: string) => post(`/orders/${orderId}/confirm-cash`);
+export const voidCash = (orderId: string, reason: string) => post(`/orders/${orderId}/void-cash`, { reason });
+
+export const fetchTurnover = () => get("/turnover");
+export const issueTableCode = (id: string) => post(`/tables/${id}/booking-code`);
+export const markTableReady = (id: string) => post(`/tables/${id}/ready`);

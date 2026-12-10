@@ -31,11 +31,6 @@ async function startTableSession(res, table, customerName) {
     return session;
 }
 
-async function endTableSession(res, session) {
-    if (session) await tableSessions.end(session._id);
-    jwtLib.clearTableCookie(res);
-}
-
 /** Money is computed from server-side prices only, never from the client. */
 function cartTotal(cart) {
     const total = cart.reduce((sum, line) => sum + line.totalPrice, 0);
@@ -45,6 +40,5 @@ function cartTotal(cart) {
 module.exports = {
     getTableSession,
     startTableSession,
-    endTableSession,
     cartTotal
 };

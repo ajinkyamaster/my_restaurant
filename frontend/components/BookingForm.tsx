@@ -17,6 +17,7 @@ export default function BookingForm({ prefilledTable, locked }: BookingFormProps
     prefilledTable || ""
   );
   const [tables, setTables] = useState<Table[]>([]);
+  const [bookingCode, setBookingCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,17 +34,18 @@ export default function BookingForm({ prefilledTable, locked }: BookingFormProps
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !tableNumber) return;
+    if (!name.trim() || !tableNumber || !/^\d{6}$/.test(bookingCode)) return;
     setLoading(true);
     setError(null);
     setSuccess(null);
 
     try {
-      const result = await bookTable(name.trim(), Number(tableNumber));
+      const result = await bookTable(name.trim(), Number(tableNumber), bookingCode);
       setSuccess(
         `Table ${result.booking.tableNumber} booked for ${result.booking.customerName}!`
       );
       setName("");
+      setBookingCode("");
       setTableNumber("");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Booking failed");
@@ -64,6 +66,22 @@ export default function BookingForm({ prefilledTable, locked }: BookingFormProps
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Enter your name"
+          required
+          className={styles.input}
+        />
+      </div>
+
+      <div className={styles.group}>
+        <label htmlFor="bookingCode" className={styles.label}>Table Code</label>
+        <input
+          id="bookingCode"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          value={bookingCode}
+          onChange={(e) => setBookingCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          placeholder="Six-digit code from staff"
           required
           className={styles.input}
         />
@@ -107,7 +125,7 @@ export default function BookingForm({ prefilledTable, locked }: BookingFormProps
 
       <button
         type="submit"
-        disabled={loading || !name.trim() || !tableNumber}
+        disabled={loading || !name.trim() || !tableNumber || bookingCode.length !== 6}
         className={styles.submitBtn}
       >
         {loading ? "Booking…" : "Reserve Table"}

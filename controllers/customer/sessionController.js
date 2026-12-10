@@ -1,6 +1,6 @@
-const tablesModel = require("../../models/tables");
-const tableSessions = require("../../models/tableSessions");
-const { getTableSession, endTableSession } = require("../../services/tableSession");
+const { getTableSession } = require("../../services/tableSession");
+const { finishSession } = require("../../services/tableLifecycle");
+const jwtLib = require("../../auth/jwt");
 
 async function apiEndSession(req, res) {
     const session = await getTableSession(req);
@@ -8,14 +8,8 @@ async function apiEndSession(req, res) {
         return res.json({ success: true, message: "No active session" });
     }
 
-    await endTableSession(res, session);
-
-    // Only free the table when this was the last active session for it. A stale
-    // session must never vacate a table a new party has since booked.
-    const remaining = await tableSessions.countActiveForTable(session.tableId, session._id);
-    if (remaining === 0) {
-        await tablesModel.markTableVacant(session.tableId);
-    }
+    await finishSession(session, "ended");
+    jwtLib.clearTableCookie(res);
 
     res.json({ success: true });
 }

@@ -22,9 +22,9 @@ function cartPayload(session) {
  * of reviving a closed tab.
  */
 async function applyCart(session, cart) {
-    const updated = await tableSessions.setCart(session._id, cart);
+    const updated = await tableSessions.setCart(session._id, cart, session.cartVersion || 0);
     if (!updated) {
-        throw new ConflictError("This table session has ended. Please book a table again.");
+        throw new ConflictError("Cart changed, checkout started, or session ended. Refresh and try again.");
     }
     return updated;
 }
@@ -160,7 +160,7 @@ async function apiGetMyPayments(req, res) {
 }
 
 /**
- * Checkout is claimed atomically in MongoDB, so a double-clicked Pay button
+ * Checkout is claimed atomically in MongoDB, so a double-clicked Place Order button
  * produces one order rather than two.
  */
 async function apiCheckout(req, res) {
@@ -168,11 +168,25 @@ async function apiCheckout(req, res) {
     if (!session) {
         return res.status(401).json({ error: "No active table session", redirect: "/booking" });
     }
+    let claimed;
+    if (session.checkoutLock) {
+        const existing = session.checkoutId && await ordersModel.findByCheckoutId(session.checkoutId);
+        if (existing) {
+            await tableSessions.completeCheckout(session._id, session.checkoutId);
+            return res.json({ success: true, orderId: String(existing._id),
+                tableNumber: existing.tableNumber, grandTotal: existing.grandTotal });
+        }
+        const age = Date.now() - new Date(session.checkoutStartedAt || 0).getTime();
+        if (age < 2 * 60 * 1000) throw new ConflictError("Checkout already in progress");
+        // Resume the same checkout ID. A late first request and this retry
+        // race on one unique order key, so only one can be inserted.
+        claimed = session;
+    }
     if (!Array.isArray(session.cart) || session.cart.length === 0) {
         return res.status(400).json({ error: "Cart is empty" });
     }
 
-    const claimed = await tableSessions.claimForCheckout(session._id);
+    if (!claimed) claimed = await tableSessions.claimForCheckout(session._id);
     if (!claimed) {
         throw new ConflictError("Checkout already in progress");
     }
@@ -193,7 +207,10 @@ async function apiCheckout(req, res) {
 
         const grandTotal = cartTotal(items);
 
-        const order = await ordersModel.createOrder({
+        let order;
+        try {
+            order = await ordersModel.createOrder({
+            checkoutId: claimed.checkoutId,
             tableSessionId: claimed._id,
             tableNumber: claimed.tableNumber,
             customer: { name: claimed.customerName || "Dine-in Customer" },
@@ -201,12 +218,17 @@ async function apiCheckout(req, res) {
             grandTotal,
             orderedAt: new Date(),
             status: "PLACED",
-            // Payment gateway is not integrated yet; this records the current
-            // reality instead of pretending a payment was captured.
-            payment: { mode: "SIMULATED", status: "PAID" }
-        });
+            // An order is not revenue until staff confirms cash collection.
+            payment: { mode: "CASH", status: "PENDING" }
+            });
+        } catch (error) {
+            if (error.code !== 11000) throw error;
+            order = await ordersModel.findByCheckoutId(claimed.checkoutId);
+            if (!order) throw error;
+        }
 
-        await tableSessions.completeCheckout(claimed._id);
+        const completed = await tableSessions.completeCheckout(claimed._id, claimed.checkoutId);
+        if (completed.matchedCount !== 1) throw new ConflictError("Checkout state changed. Refresh orders.");
 
         res.json({
             success: true,
@@ -215,8 +237,8 @@ async function apiCheckout(req, res) {
             grandTotal
         });
     } catch (error) {
-        // Release the lock so the customer can retry rather than being stuck.
-        await tableSessions.releaseCheckout(claimed._id).catch(() => {});
+        // Keep the checkout id: retry can find an order whose insert succeeded
+        // before an ambiguous database/network failure, without creating another.
         throw error;
     }
 }

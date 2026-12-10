@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { fetchManagerSession, fetchManagerOrders, acceptOrder, managerLogout } from "@/utils/managerApi";
+import Link from "next/link";
+import { fetchManagerSession, fetchManagerOrders, acceptOrder, advanceOrder, confirmCash, voidCash, fetchTurnover, issueTableCode, markTableReady, managerLogout } from "@/utils/managerApi";
 import styles from "./page.module.css";
 
 interface OrderItem {
@@ -18,11 +19,25 @@ interface Order {
   grandTotal: number;
   status: string;
   orderedAt: string;
+  payment?: { mode: string; status: string };
+}
+
+interface TurnoverTable {
+  id: string;
+  tableNumber: number;
+  state: "AVAILABLE" | "OCCUPIED" | "CLEANING";
+  estimatedReadyAt: string;
+  minutesUntilReady: number;
+  overdueMinutes: number;
+  latestOrderStatus: string | null;
+  prediction: { diningMinutes: number; cleaningMinutes: number; sampleCount: number; basis: string };
 }
 
 export default function ManagerDashboardPage() {
   const router = useRouter();
   const [orders, setOrders] = useState<Order[]>([]);
+  const [turnover, setTurnover] = useState<TurnoverTable[]>([]);
+  const [codes, setCodes] = useState<Record<string, string>>( {} );
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
@@ -37,9 +52,11 @@ export default function ManagerDashboardPage() {
   }, [router]);
 
   const load = useCallback(() => {
-    setLoading(true);
-    fetchManagerOrders()
-      .then((data) => setOrders(data.orders || []))
+    Promise.all([fetchManagerOrders(), fetchTurnover()])
+      .then(([data, tableData]) => {
+        setOrders(data.orders || []);
+        setTurnover(tableData.tables || []);
+      })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -48,6 +65,16 @@ export default function ManagerDashboardPage() {
     if (!checking) load();
   }, [checking, load]);
 
+  useEffect(() => {
+    if (checking) return;
+    const timer = setInterval(() => {
+      Promise.all([fetchManagerOrders(), fetchTurnover()])
+        .then(([data, tableData]) => { setOrders(data.orders || []); setTurnover(tableData.tables || []); })
+        .catch(() => {});
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [checking]);
+
   const handleAccept = async (orderId: string) => {
     try {
       await acceptOrder(orderId);
@@ -55,6 +82,40 @@ export default function ManagerDashboardPage() {
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed");
     }
+  };
+
+  const handleAdvance = async (orderId: string, status: "PREPARING" | "READY" | "SERVED") => {
+    try { await advanceOrder(orderId, status); load(); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to update order"); }
+  };
+
+  const handleConfirmCash = async (orderId: string) => {
+    if (!confirm("Confirm that cash was collected for this order?")) return;
+    try { await confirmCash(orderId); load(); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to confirm cash"); }
+  };
+
+  const handleVoidCash = async (orderId: string) => {
+    const reason = prompt("Why was this cash order not paid?");
+    if (reason === null) return;
+    try { await voidCash(orderId, reason); load(); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to void cash payment"); }
+  };
+
+  const handleCode = async (id: string) => {
+    try {
+      const result = await issueTableCode(id);
+      setCodes((current) => ({ ...current, [id]: result.code }));
+      setTimeout(() => setCodes((current) => {
+        if (current[id] !== result.code) return current;
+        const next = { ...current }; delete next[id]; return next;
+      }), 5 * 60 * 1000);
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to issue code"); }
+  };
+
+  const handleReady = async (id: string) => {
+    try { await markTableReady(id); load(); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to mark table ready"); }
   };
 
   const handleLogout = async () => {
@@ -86,14 +147,45 @@ export default function ManagerDashboardPage() {
             <p className={styles.subtitle}>Order management panel</p>
           </div>
           <div className={styles.headerRight}>
-            <a href="/" className={styles.homeLink}>View Site</a>
+            <Link href="/" className={styles.homeLink}>View Site</Link>
             <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
           </div>
         </div>
+
       </header>
 
       <main className={styles.main}>
         {error && <div className={styles.errorMsg}>{error}</div>}
+
+        <section className={styles.turnoverSection}>
+          <h2>Smart Table Turnover</h2>
+          <p>Ready times use recent dining and cleaning history. Staff confirms each table after cleaning.</p>
+          <div className={styles.turnoverGrid}>
+            {turnover.map((table) => (
+              <div key={table.id} className={styles.turnoverCard}>
+                <div className={styles.turnoverTop}>
+                  <strong>Table {table.tableNumber}</strong>
+                  <span>{table.state}</span>
+                </div>
+                {table.state === "AVAILABLE" ? (
+                  <>
+                    <p>Ready for a guest</p>
+                    <button onClick={() => handleCode(table.id)} className={styles.acceptBtn}>Issue 5-minute code</button>
+                    {codes[table.id] && <p className={styles.tableCode}>Code: {codes[table.id]}</p>}
+                  </>
+                ) : (
+                  <>
+                    <p>Estimated ready: {new Date(table.estimatedReadyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {table.minutesUntilReady} min</p>
+                    {table.latestOrderStatus && <p>Latest order: {table.latestOrderStatus}</p>}
+                    {table.overdueMinutes >= 10 && <p className={styles.overdue}>Overdue by {table.overdueMinutes} min</p>}
+                    {table.state === "CLEANING" && <button onClick={() => handleReady(table.id)} className={styles.acceptBtn}>Cleaning complete</button>}
+                  </>
+                )}
+                <small>Estimate: {table.prediction.basis} · {table.prediction.sampleCount} table samples</small>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Stats */}
         <div className={styles.statsRow}>
@@ -148,6 +240,13 @@ export default function ManagerDashboardPage() {
                     {new Date(order.orderedAt).toLocaleTimeString()}
                   </span>
                 </div>
+                <p>Payment: {order.payment?.status === "PENDING" ? "Cash due" : order.payment?.status || "Unrecorded"}</p>
+                {order.payment?.mode === "CASH" && order.payment.status === "PENDING" && (
+                  <div>
+                    <button className={styles.acceptBtn} onClick={() => handleConfirmCash(order._id)}>Confirm cash collected</button>
+                    <button className={styles.acceptBtn} onClick={() => handleVoidCash(order._id)}>Void unpaid order</button>
+                  </div>
+                )}
                 {order.status === "PLACED" && (
                   <button
                     className={styles.acceptBtn}
@@ -156,6 +255,9 @@ export default function ManagerDashboardPage() {
                     Accept Order
                   </button>
                 )}
+                {order.status === "ACCEPTED" && <button className={styles.acceptBtn} onClick={() => handleAdvance(order._id, "PREPARING")}>Start Preparing</button>}
+                {order.status === "PREPARING" && <button className={styles.acceptBtn} onClick={() => handleAdvance(order._id, "READY")}>Mark Ready</button>}
+                {order.status === "READY" && <button className={styles.acceptBtn} onClick={() => handleAdvance(order._id, "SERVED")}>Mark Served</button>}
               </div>
             ))}
           </div>

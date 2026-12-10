@@ -7,6 +7,9 @@ import {
   addTable,
   updateTable,
   deleteTable,
+  issueAdminTableCode,
+  markAdminTableReady,
+  fetchAdminTurnover,
 } from "@/utils/adminApi";
 import styles from "../admin.module.css";
 
@@ -15,13 +18,24 @@ interface Table {
   tableNumber: number;
   capacity: number;
   isVacant: boolean;
+  state: "AVAILABLE" | "OCCUPIED" | "CLEANING";
+}
+
+interface TurnoverEstimate {
+  id: string;
+  estimatedReadyAt: string;
+  minutesUntilReady: number;
+  alert: string | null;
+  prediction: { basis: string };
 }
 
 export default function AdminTablesPage() {
   const [tables, setTables] = useState<Table[]>([]);
+  const [estimates, setEstimates] = useState<Record<string, TurnoverEstimate>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const [codes, setCodes] = useState<Record<string, string>>({});
 
   // Add form
   const [showAdd, setShowAdd] = useState(false);
@@ -32,12 +46,13 @@ export default function AdminTablesPage() {
   const [editTable, setEditTable] = useState<Table | null>(null);
   const [editNumber, setEditNumber] = useState("");
   const [editCapacity, setEditCapacity] = useState("");
-  const [editVacant, setEditVacant] = useState(true);
 
   const load = useCallback(() => {
-    setLoading(true);
-    fetchAdminTables()
-      .then((data) => setTables(data.tables))
+    Promise.all([fetchAdminTables(), fetchAdminTurnover()])
+      .then(([data, turnover]) => {
+        setTables(data.tables);
+        setEstimates(Object.fromEntries((turnover.tables as TurnoverEstimate[]).map((t) => [t.id, t])));
+      })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -64,7 +79,7 @@ export default function AdminTablesPage() {
     if (!editTable) return;
     setMsg("");
     try {
-      await updateTable(editTable._id, parseInt(editNumber), parseInt(editCapacity), editVacant);
+      await updateTable(editTable._id, parseInt(editNumber), parseInt(editCapacity), true);
       setEditTable(null);
       setMsg("Table updated.");
       load();
@@ -89,11 +104,27 @@ export default function AdminTablesPage() {
     setEditTable(t);
     setEditNumber(String(t.tableNumber));
     setEditCapacity(String(t.capacity));
-    setEditVacant(t.isVacant);
   };
 
   const vacant = tables.filter((t) => t.isVacant).length;
-  const occupied = tables.length - vacant;
+  const occupied = tables.filter((t) => t.state === "OCCUPIED").length;
+  const cleaning = tables.filter((t) => t.state === "CLEANING").length;
+
+  const handleCode = async (id: string) => {
+    try {
+      const result = await issueAdminTableCode(id);
+      setCodes((current) => ({ ...current, [id]: result.code }));
+      setTimeout(() => setCodes((current) => {
+        if (current[id] !== result.code) return current;
+        const next = { ...current }; delete next[id]; return next;
+      }), 5 * 60 * 1000);
+    } catch (err: unknown) { setMsg(err instanceof Error ? err.message : "Failed to issue code"); }
+  };
+
+  const handleReady = async (id: string) => {
+    try { await markAdminTableReady(id); setMsg("Table is ready."); load(); }
+    catch (err: unknown) { setMsg(err instanceof Error ? err.message : "Failed to mark ready"); }
+  };
 
   return (
     <AdminLayout>
@@ -116,6 +147,11 @@ export default function AdminTablesPage() {
           <div className={styles.statIcon}>🔴</div>
           <div className={styles.statValue}>{occupied}</div>
           <div className={styles.statLabel}>Occupied</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statIcon}>🧹</div>
+          <div className={styles.statValue}>{cleaning}</div>
+          <div className={styles.statLabel}>Cleaning</div>
         </div>
       </div>
 
@@ -144,6 +180,7 @@ export default function AdminTablesPage() {
                 <th>Table #</th>
                 <th>Capacity</th>
                 <th>Status</th>
+                <th>Ready estimate</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -154,23 +191,38 @@ export default function AdminTablesPage() {
                   <td>{t.capacity} seats</td>
                   <td>
                     <span className={`${styles.badge} ${t.isVacant ? styles.badgeGreen : styles.badgeRed}`}>
-                      {t.isVacant ? "Vacant" : "Occupied"}
+                      {t.state}
                     </span>
+                  </td>
+                  <td>
+                    {t.state === "AVAILABLE" ? "Now" : estimates[t._id] ? (
+                      <span>
+                        {new Date(estimates[t._id].estimatedReadyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        {` · ${estimates[t._id].minutesUntilReady} min`}
+                        {estimates[t._id].alert ? " · Overdue" : ""}
+                        <small style={{ display: "block" }}>{estimates[t._id].prediction.basis}</small>
+                      </span>
+                    ) : "—"}
                   </td>
                   <td>
                     <div className={styles.btnRow}>
                       <button
                         className={`${styles.btnSmall} ${styles.btnEdit}`}
                         onClick={() => openEdit(t)}
+                        disabled={t.state !== "AVAILABLE"}
                       >
                         Edit
                       </button>
                       <button
                         className={`${styles.btnSmall} ${styles.btnDelete}`}
                         onClick={() => handleDelete(t._id)}
+                        disabled={t.state !== "AVAILABLE"}
                       >
                         Delete
                       </button>
+                      {t.state === "AVAILABLE" && <button className={`${styles.btnSmall} ${styles.btnPrimary}`} onClick={() => handleCode(t._id)}>Issue Code</button>}
+                      {t.state === "CLEANING" && <button className={`${styles.btnSmall} ${styles.btnPrimary}`} onClick={() => handleReady(t._id)}>Mark Ready</button>}
+                      {t.state === "AVAILABLE" && codes[t._id] && <strong>Code: {codes[t._id]}</strong>}
                     </div>
                   </td>
                 </tr>
@@ -250,17 +302,6 @@ export default function AdminTablesPage() {
                     required
                   />
                 </div>
-              </div>
-              <div className={styles.formField} style={{ marginTop: "1rem" }}>
-                <label className={styles.formLabel}>Status</label>
-                <select
-                  className={styles.formInput}
-                  value={editVacant ? "true" : "false"}
-                  onChange={(e) => setEditVacant(e.target.value === "true")}
-                >
-                  <option value="true">Vacant</option>
-                  <option value="false">Occupied</option>
-                </select>
               </div>
               <div className={styles.modalActions}>
                 <button type="button" className={styles.btnCancel} onClick={() => setEditTable(null)}>

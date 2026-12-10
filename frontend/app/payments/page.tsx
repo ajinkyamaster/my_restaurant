@@ -29,16 +29,10 @@ export default function PaymentsPage() {
   const [noSession, setNoSession] = useState(false);
 
   useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
-    try {
-      const [payData, ordersData] = await Promise.all([
-        fetchPaymentSummary().catch(() => null),
-        fetchMyPayments().catch(() => ({ tableOrders: [] })),
-      ]);
-
+    Promise.all([
+      fetchPaymentSummary().catch(() => null),
+      fetchMyPayments().catch(() => ({ tableOrders: [] })),
+    ]).then(([payData, ordersData]) => {
       if (payData) {
         setCart(payData.cart);
         setGrandTotal(payData.grandTotal);
@@ -46,14 +40,10 @@ export default function PaymentsPage() {
       } else {
         setNoSession(true);
       }
-
       setPastOrders(ordersData.tableOrders);
-    } catch {
-      setNoSession(true);
-    } finally {
-      setLoading(false);
-    }
-  };
+    }).catch(() => setNoSession(true))
+      .finally(() => setLoading(false));
+  }, []);
 
   const handlePay = async () => {
     setPaying(true);
@@ -66,7 +56,7 @@ export default function PaymentsPage() {
       const ordersData = await fetchMyPayments();
       setPastOrders(ordersData.tableOrders);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Payment failed");
+      alert(err instanceof Error ? err.message : "Could not place order");
     } finally {
       setPaying(false);
     }
@@ -114,8 +104,8 @@ export default function PaymentsPage() {
                   <div className={styles.successBanner}>
                     <span className={styles.successIcon}>✓</span>
                     <div>
-                      <h3>Payment Successful!</h3>
-                      <p>Your order has been placed. Thank you!</p>
+                      <h3>Order Placed</h3>
+                      <p>Please pay cash at the counter. Your order stays unpaid until staff confirms collection.</p>
                     </div>
                     <button
                       onClick={() => router.push("/orders")}
@@ -130,7 +120,7 @@ export default function PaymentsPage() {
                 {cart.length > 0 && !paid && (
                   <div className={styles.checkoutCard}>
                     <h2 className={styles.sectionTitle}>
-                      Complete Your Payment
+                      Place Your Order
                     </h2>
 
                     <div className={styles.checkoutItems}>
@@ -157,7 +147,7 @@ export default function PaymentsPage() {
                       disabled={paying}
                       className={styles.payBtn}
                     >
-                      {paying ? "Processing…" : `Pay ₹${grandTotal}`}
+                      {paying ? "Placing order…" : `Place order · Pay ₹${grandTotal} at counter`}
                     </button>
                   </div>
                 )}
@@ -165,7 +155,7 @@ export default function PaymentsPage() {
                 {/* Past Payments */}
                 {pastOrders.length > 0 && (
                   <div className={styles.pastSection}>
-                    <h2 className={styles.sectionTitle}>Payment History</h2>
+                    <h2 className={styles.sectionTitle}>Order History</h2>
                     <div className={styles.pastGrid}>
                       {pastOrders.map((order, i) => (
                         <PaymentCard

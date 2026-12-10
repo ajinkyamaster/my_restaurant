@@ -1,7 +1,7 @@
 import styles from "./PaymentCard.module.css";
 
 interface OrderItem { item: string; quantity: number; price: number; totalPrice: number; }
-interface Order { _id: string; tableNumber: number; customer: { name: string }; items: OrderItem[]; grandTotal: number; orderedAt: string; status: string; }
+interface Order { _id: string; tableNumber: number; customer: { name: string }; items: OrderItem[]; grandTotal: number; orderedAt: string; status: string; payment?: { mode: string; status: string }; }
 
 interface PaymentCardProps {
   order: Order;
@@ -21,12 +21,12 @@ export default function PaymentCard({ order, index }: PaymentCardProps) {
     >
       <div className={styles.header}>
         <div className={styles.txId}>
-          <span className={styles.label}>Transaction</span>
+          <span className={styles.label}>Order</span>
           <span className={styles.value}>
             #{order._id.slice(-8).toUpperCase()}
           </span>
         </div>
-        <span className={styles.badge}>PAID</span>
+        <span className={styles.badge}>{order.payment?.mode === "SIMULATED" ? "DEMO" : order.payment?.status === "PENDING" ? "PAY AT COUNTER" : order.payment?.status || "ORDERED"}</span>
       </div>
 
       <div className={styles.body}>
@@ -36,7 +36,7 @@ export default function PaymentCard({ order, index }: PaymentCardProps) {
         </div>
         <div className={styles.row}>
           <span className={styles.label}>Method</span>
-          <span className={styles.methodVal}>Dine-in Payment</span>
+          <span className={styles.methodVal}>{order.payment?.mode === "SIMULATED" ? "Simulated checkout" : order.payment?.mode === "CASH" ? "Cash at counter" : "Unrecorded"}</span>
         </div>
         <div className={styles.row}>
           <span className={styles.label}>Date</span>

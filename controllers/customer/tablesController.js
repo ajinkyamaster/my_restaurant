@@ -1,11 +1,15 @@
 const bookingsModel = require("../../models/bookings");
 const tablesModel = require("../../models/tables");
+const lifecycle = require("../../services/tableLifecycle");
 const { startTableSession } = require("../../services/tableSession");
+const tableSessions = require("../../models/tableSessions");
+const jwtLib = require("../../auth/jwt");
 const validate = require("../../utils/validate");
-const { ConflictError } = require("../../utils/errors");
+const { ConflictError, ValidationError } = require("../../utils/errors");
 
 async function apiGetTables(req, res) {
-    const tables = await tablesModel.getAllTables();
+    await lifecycle.reconcileExpiredSessions();
+    const tables = await tablesModel.getPublicTables();
     res.json(tables);
 }
 
@@ -22,8 +26,19 @@ async function apiBookTable(req, res) {
         min: 1,
         max: 9999
     });
+    const bookingCode = validate.str(req.body && req.body.bookingCode,
+        { field: "bookingCode", min: 6, max: 6 });
+    if (!/^\d{6}$/.test(bookingCode)) {
+        throw new ValidationError("bookingCode must be six digits");
+    }
 
-    const table = await tablesModel.claimVacantTable(tableNumber);
+    await lifecycle.reconcileExpiredSessions();
+    const candidate = await tablesModel.getTableByNumber(tableNumber);
+    if (!candidate) throw new ConflictError(`Table ${tableNumber} is not available`);
+
+    const table = await tablesModel.claimVacantTable(
+        tableNumber, lifecycle.hashBookingCode(bookingCode, String(candidate._id))
+    );
     if (!table) {
         throw new ConflictError(`Table ${tableNumber} is not available`);
     }
@@ -34,16 +49,21 @@ async function apiBookTable(req, res) {
         bookingTime: new Date()
     };
 
+    let session;
     try {
+        session = await startTableSession(res, table, name);
+        bookingData.tableSessionId = session._id;
         await bookingsModel.createBooking(bookingData);
-        await startTableSession(res, table, name);
     } catch (error) {
-        // Never leave a table occupied by a booking that failed halfway.
-        await tablesModel.releaseTable(table._id).catch(() => {});
+        if (session) await tableSessions.end(session._id).catch(() => {});
+        jwtLib.clearTableCookie(res);
+        await tablesModel.releaseFailedClaim(table._id, table.occupiedAt).catch(() => {});
         throw error;
     }
 
-    res.json({ success: true, booking: bookingData });
+    res.json({ success: true, booking: {
+        customerName: name, tableNumber: table.tableNumber, bookingTime: bookingData.bookingTime
+    } });
 }
 
 module.exports = {

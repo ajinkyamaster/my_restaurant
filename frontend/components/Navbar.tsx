@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { fetchSession, endSession } from "@/utils/api";
 import styles from "./Navbar.module.css";
 
@@ -21,6 +21,7 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [session, setSession] = useState<SessionInfo>({ active: false });
@@ -39,7 +40,7 @@ export default function Navbar() {
     try {
       await endSession();
       setSession({ active: false });
-      window.location.href = "/";
+      router.push("/");
     } catch {
       /* ignore */
     }
