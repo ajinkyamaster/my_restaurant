@@ -17,6 +17,11 @@
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
+    "test": "node test/run-all.js",
+    "test:smoke": "node --test test/suite/smoke.test.js",
+    "test:api": "node --test test/suite/contract.test.js",
+    "test:failure": "node --test test/suite/failure.test.js",
+    "test:stress": "node --test test/suite/stress.test.js",
     "bootstrap:admin": "node scripts/bootstrap-admin.js",
     "recover:day": "node scripts/recover-day-close.js",
     "test:security": "node test/security.e2e.js",

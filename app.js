@@ -89,11 +89,19 @@ const bookingLimiter = rateLimit({
 
 // ─── Public utility endpoints ────────────────────────────
 app.get("/api/health", async (req, res) => {
+    let timeout;
     try {
-        await db.getDb().command({ ping: 1 });
+        await Promise.race([
+            db.getDb().command({ ping: 1 }, { timeoutMS: 1500 }),
+            new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error("Database ping timed out")), 1500);
+            })
+        ]);
         res.json({ status: "ok", uptime: Math.round(process.uptime()) });
     } catch {
         res.status(503).json({ status: "unavailable" });
+    } finally {
+        clearTimeout(timeout);
     }
 });
 

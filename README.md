@@ -155,9 +155,12 @@ cd frontend
 npm install
 npm run dev          # Starts Next.js on :3000
 
-# End-to-end security suite (boots the real API on an in-memory MongoDB)
-npm run test:security
-npm run test:turnover
+# Complete backend suite (smoke, all API routes, failures, demo stress, security, turnover)
+npm test
+
+# Run one category while developing
+npm run test:api
+npm run test:smoke
 ```
 
 Create a `.env` in root (see `.env.example`):
@@ -219,6 +222,6 @@ Before deploying this schema migration against an existing database, take a Mong
 - Backend serves pure JSON API — no server-rendered views
 - Cross-site cookie support for split deployments
 - JWT auth for all three panels: 15-minute access token + rotating refresh token
-- 61-check end-to-end security suite (`npm run test:security`) covering CSRF, JWT forgery,
+- Complete backend suite ([test guide](test/README.md)) and 62-check security regression covering CSRF, JWT forgery,
   refresh replay, NoSQL injection, price tampering, IDOR and booking/checkout races
 - Idempotent cash-at-counter checkout, staff-confirmed cleaning, and archive-based day close
