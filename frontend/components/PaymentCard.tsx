@@ -26,7 +26,7 @@ export default function PaymentCard({ order, index }: PaymentCardProps) {
             #{order._id.slice(-8).toUpperCase()}
           </span>
         </div>
-        <span className={styles.badge}>{order.payment?.mode === "SIMULATED" ? "DEMO" : order.payment?.status === "PENDING" ? "PAY AT COUNTER" : order.payment?.status || "ORDERED"}</span>
+        <span className={styles.badge}>{order.payment?.mode === "SIMULATED" ? "DEMO" : order.payment?.status === "PENDING" ? order.payment.mode === "ONLINE" ? "PROCESSING" : "PAY AT COUNTER" : order.payment?.mode === "ONLINE" ? "DEMO PAID" : order.payment?.status || "ORDERED"}</span>
       </div>
 
       <div className={styles.body}>
@@ -36,7 +36,7 @@ export default function PaymentCard({ order, index }: PaymentCardProps) {
         </div>
         <div className={styles.row}>
           <span className={styles.label}>Method</span>
-          <span className={styles.methodVal}>{order.payment?.mode === "SIMULATED" ? "Simulated checkout" : order.payment?.mode === "CASH" ? "Cash at counter" : "Unrecorded"}</span>
+          <span className={styles.methodVal}>{order.payment?.mode === "SIMULATED" ? "Simulated checkout" : order.payment?.mode === "CASH" ? "Cash at counter" : order.payment?.mode === "ONLINE" ? "Online (demo)" : "Unrecorded"}</span>
         </div>
         <div className={styles.row}>
           <span className={styles.label}>Date</span>

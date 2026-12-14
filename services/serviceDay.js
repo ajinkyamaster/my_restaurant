@@ -12,9 +12,9 @@ async function assertReadyToArchive() {
     });
     if (pending) throw new ConflictError("Wait for in-progress checkouts before closing the day");
     const unpaid = await getDb().collection("orders").countDocuments({
-        archivedAt: { $exists: false }, "payment.mode": "CASH", "payment.status": "PENDING"
+        archivedAt: { $exists: false }, "payment.status": "PENDING"
     });
-    if (unpaid) throw new ConflictError("Confirm or void pending cash orders before closing the day");
+    if (unpaid) throw new ConflictError("Settle pending payments before closing the day");
 }
 
 // Every write is idempotent so the offline recovery command can finish a

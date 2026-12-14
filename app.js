@@ -14,6 +14,7 @@ const { corsOptions } = require("./config/cors");
 const { ensureCsrfToken, csrfProtection } = require("./auth/csrf");
 const { AppError } = require("./utils/errors");
 const lifecycle = require("./services/tableLifecycle");
+const mockGateway = require("./services/mockPaymentGateway");
 
 const app = express();
 
@@ -48,6 +49,10 @@ app.use(cors(corsOptions));
 // even before the CSRF token check runs.
 app.use(express.json({ limit: "64kb", strict: true }));
 app.use(cookieParser());
+
+// Private HTTP endpoint used by the online checkout adapter. It authenticates
+// with an in-process service key and is not part of the customer API.
+app.post("/api/mock-gateway/charge", mockGateway.handleCharge);
 
 // ─── CSRF ────────────────────────────────────────────────
 app.use(ensureCsrfToken);
@@ -153,7 +158,8 @@ app.use((err, req, res, next) => {
 
     if (status >= 500) {
         console.error(`[api] ${req.method} ${req.originalUrl} failed:`, err && err.message);
-        return res.status(500).json({ error: "Internal server error" });
+        return res.status(err instanceof AppError && status === 503 ? 503 : 500)
+            .json({ error: status === 503 ? "Payment service temporarily unavailable" : "Internal server error" });
     }
 
     return res.status(status).json({ error: err.message || "Request failed" });
@@ -178,7 +184,6 @@ async function start() {
     }
 
     await db.connectToDb();
-    await lifecycle.reconcileExpiredSessions();
 
     const reconcileTimer = setInterval(() => {
         lifecycle.reconcileExpiredSessions().catch((error) =>
@@ -187,6 +192,9 @@ async function start() {
     reconcileTimer.unref();
 
     const server = app.listen(PORT, "0.0.0.0", () => {
+        mockGateway.setGatewayPort(server.address().port);
+        lifecycle.reconcileExpiredSessions().catch((error) =>
+            console.error("[tables] initial reconciliation failed:", error.message));
         console.log(`Server running on port ${PORT}`);
     });
 

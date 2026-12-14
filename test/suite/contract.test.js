@@ -16,6 +16,8 @@ test("every API route: status, response and role contract", async (t) => {
 
     await t.test("public endpoints and unauthenticated customer status codes", async () => {
         assert.equal(expectStatus(await anonymous.request("GET", "/api/health"), 200).status, "ok");
+        expectStatus(await anonymous.request("POST", "/api/mock-gateway/charge",
+            { idempotencyKey: "00000000-0000-0000-0000-000000000000", amount: 100, currency: "INR" }), 401);
         assert.ok(Array.isArray(expectStatus(await anonymous.request("GET", "/api/menu"), 200)));
         assert.equal(expectStatus(await anonymous.request("GET", "/api/tables"), 200).length, 4);
         assert.equal(expectStatus(await anonymous.request("GET", "/api/session"), 200).active, false);
@@ -168,6 +170,39 @@ test("every API route: status, response and role contract", async (t) => {
         assert.equal(expectStatus(await guest.request("GET", "/api/myPayments"), 200).tableOrders.length, 0);
         expectStatus(await manager.request("POST", `/api/manager/tables/${id1}/ready`, {}), 200);
         expectStatus(await manager.request("POST", `/api/manager/tables/${id1}/ready`, {}), 409);
+    });
+
+    await t.test("mock online checkout captures once and cannot be cash-confirmed", async () => {
+        const thirdId = String(app.tableIds[2]);
+        const code = expectStatus(await manager.request("POST",
+            `/api/manager/tables/${thirdId}/booking-code`, {}), 200).code;
+        expectStatus(await guest.request("POST", "/api/bookTable",
+            { name: "Online guest", tableNumber: 3, bookingCode: code }), 200);
+        expectStatus(await guest.request("POST", "/api/cart/add",
+            { menuItemId: itemId, quantity: 1 }), 200);
+        expectStatus(await guest.request("POST", "/api/checkout", { mode: "CARD" }), 400);
+        const previousDelay = process.env.MOCK_GATEWAY_DELAY_MS;
+        process.env.MOCK_GATEWAY_DELAY_MS = "75";
+        const startedAt = Date.now();
+        let paid;
+        try {
+            paid = expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 200);
+        } finally {
+            process.env.MOCK_GATEWAY_DELAY_MS = previousDelay;
+        }
+        assert.ok(Date.now() - startedAt >= 65, "the gateway waits for its fixed delay");
+        assert.equal(paid.payment.mode, "ONLINE");
+        assert.equal(paid.payment.status, "CAPTURED");
+        assert.match(paid.payment.transactionId, /^mock_[0-9a-f]{32}$/);
+        const retry = expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 200);
+        assert.equal(retry.orderId, paid.orderId);
+        assert.equal(await app.db.collection("orders").countDocuments({ tableNumber: 3 }), 1);
+        expectStatus(await manager.request("POST", `/api/manager/orders/${paid.orderId}/confirm-cash`, {}), 409);
+        const dashboard = expectStatus(await admin.request("GET", "/api/admin/dashboard"), 200);
+        assert.equal(dashboard.stats.mockOnlineSales, 125);
+        assert.equal(dashboard.stats.totalRevenue, 250);
+        expectStatus(await guest.request("POST", "/api/endSession", {}), 200);
+        expectStatus(await manager.request("POST", `/api/manager/tables/${thirdId}/ready`, {}), 200);
     });
 
     await t.test("admin table actions, archive, reset and logout", async () => {

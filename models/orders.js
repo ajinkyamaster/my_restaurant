@@ -35,15 +35,20 @@ const anonymizeSession = async (sessionId) => getDb().collection(COLLECTION).upd
     { tableSessionId: sessionId }, { $set: { "customer.name": "Guest" } }
 );
 
-const countPendingCashForSession = async (sessionId) => getDb().collection(COLLECTION).countDocuments({
-    tableSessionId: sessionId, archivedAt: { $exists: false },
-    "payment.mode": "CASH", "payment.status": "PENDING"
+const countPendingForSession = async (sessionId) => getDb().collection(COLLECTION).countDocuments({
+    tableSessionId: sessionId, archivedAt: { $exists: false }, "payment.status": "PENDING"
 });
 
-const countPendingCashForTable = async (tableNumber) => getDb().collection(COLLECTION).countDocuments({
-    tableNumber, archivedAt: { $exists: false },
-    "payment.mode": "CASH", "payment.status": "PENDING"
+const countPendingForTable = async (tableNumber) => getDb().collection(COLLECTION).countDocuments({
+    tableNumber, archivedAt: { $exists: false }, "payment.status": "PENDING"
 });
+
+const captureOnline = async (orderId, transactionId) => getDb().collection(COLLECTION).updateOne(
+    { _id: new ObjectId(orderId), "payment.mode": "ONLINE", "payment.status": "PENDING",
+        archivedAt: { $exists: false } },
+    { $set: { "payment.status": "CAPTURED", "payment.provider": "MOCK",
+        "payment.transactionId": transactionId, "payment.capturedAt": new Date() } }
+);
 
 /**
  * Orders belong to a table *session*, not to a table number. Keying history by
@@ -64,7 +69,8 @@ const acceptOrder = async (orderId) => {
     const db = getDb();
     return db.collection(COLLECTION).updateOne(
         { _id: new ObjectId(orderId), status: "PLACED",
-            archivedAt: { $exists: false } },
+            archivedAt: { $exists: false },
+            $or: [{ "payment.mode": { $ne: "ONLINE" } }, { "payment.status": "CAPTURED" }] },
         { $set: { status: "ACCEPTED", acceptedAt: new Date() } }
     );
 };
@@ -103,5 +109,5 @@ module.exports = {
     acceptOrder,
     updateOrderStatus,
     getOrdersBySessionId, confirmCash, voidCash,
-    countPendingCashForSession, countPendingCashForTable
+    countPendingForSession, countPendingForTable, captureOnline
 };

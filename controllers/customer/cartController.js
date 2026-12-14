@@ -2,6 +2,7 @@ const menuModel = require("../../models/menu");
 const ordersModel = require("../../models/orders");
 const tableSessions = require("../../models/tableSessions");
 const { getTableSession, cartTotal } = require("../../services/tableSession");
+const { settleOnlineOrder } = require("../../services/mockPaymentGateway");
 const validate = require("../../utils/validate");
 const { NotFoundError, ConflictError } = require("../../utils/errors");
 
@@ -143,9 +144,12 @@ async function apiGetPayments(req, res) {
     if (!session) {
         return res.status(401).json({ error: "No active table session", redirect: "/booking" });
     }
+    const pendingOrder = session.checkoutLock && session.checkoutId &&
+        await ordersModel.findByCheckoutId(session.checkoutId);
     res.json({
         ...cartPayload(session),
-        customerName: session.customerName
+        customerName: session.customerName,
+        pendingCheckoutMode: pendingOrder?.payment?.mode || null
     });
 }
 
@@ -168,13 +172,30 @@ async function apiCheckout(req, res) {
     if (!session) {
         return res.status(401).json({ error: "No active table session", redirect: "/booking" });
     }
+    const mode = validate.enumValue(req.body?.mode ?? "CASH", ["CASH", "ONLINE"],
+        { field: "payment mode" });
+
+    async function finish(order, checkoutId) {
+        if (order.payment.mode !== mode) throw new ConflictError("Checkout payment mode changed");
+        const settled = mode === "ONLINE" ?
+            await settleOnlineOrder(order, req.socket.localPort) : order;
+        const completed = await tableSessions.completeCheckout(session._id, checkoutId);
+        if (completed.matchedCount !== 1) {
+            const current = await tableSessions.findById(String(session._id));
+            if (current?.lastCheckoutId !== checkoutId) {
+                throw new ConflictError("Checkout state changed. Refresh orders.");
+            }
+        }
+        return res.json({ success: true, orderId: String(settled._id),
+            tableNumber: settled.tableNumber, grandTotal: settled.grandTotal,
+            payment: settled.payment });
+    }
+
     let claimed;
     if (session.checkoutLock) {
         const existing = session.checkoutId && await ordersModel.findByCheckoutId(session.checkoutId);
         if (existing) {
-            await tableSessions.completeCheckout(session._id, session.checkoutId);
-            return res.json({ success: true, orderId: String(existing._id),
-                tableNumber: existing.tableNumber, grandTotal: existing.grandTotal });
+            return finish(existing, session.checkoutId);
         }
         const age = Date.now() - new Date(session.checkoutStartedAt || 0).getTime();
         if (age < 2 * 60 * 1000) throw new ConflictError("Checkout already in progress");
@@ -183,6 +204,14 @@ async function apiCheckout(req, res) {
         claimed = session;
     }
     if (!Array.isArray(session.cart) || session.cart.length === 0) {
+        if (session.lastCheckoutId) {
+            const previous = await ordersModel.findByCheckoutId(session.lastCheckoutId);
+            if (previous?.payment?.mode === mode) {
+                return res.json({ success: true, orderId: String(previous._id),
+                    tableNumber: previous.tableNumber, grandTotal: previous.grandTotal,
+                    payment: previous.payment });
+            }
+        }
         return res.status(400).json({ error: "Cart is empty" });
     }
 
@@ -218,8 +247,8 @@ async function apiCheckout(req, res) {
             grandTotal,
             orderedAt: new Date(),
             status: "PLACED",
-            // An order is not revenue until staff confirms cash collection.
-            payment: { mode: "CASH", status: "PENDING" }
+            // Cash waits for staff; online waits for the mock gateway result.
+            payment: { mode, status: "PENDING" }
             });
         } catch (error) {
             if (error.code !== 11000) throw error;
@@ -227,15 +256,7 @@ async function apiCheckout(req, res) {
             if (!order) throw error;
         }
 
-        const completed = await tableSessions.completeCheckout(claimed._id, claimed.checkoutId);
-        if (completed.matchedCount !== 1) throw new ConflictError("Checkout state changed. Refresh orders.");
-
-        res.json({
-            success: true,
-            orderId: String(order._id),
-            tableNumber: claimed.tableNumber,
-            grandTotal
-        });
+        return finish(order, claimed.checkoutId);
     } catch (error) {
         // Keep the checkout id: retry can find an order whose insert succeeded
         // before an ambiguous database/network failure, without creating another.

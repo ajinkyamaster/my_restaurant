@@ -15,7 +15,7 @@ import styles from "./page.module.css";
 
 interface CartItem { menuItemId: string; item: string; quantity: number; price: number; totalPrice: number; }
 interface OrderItem { item: string; quantity: number; price: number; totalPrice: number; }
-interface Order { _id: string; tableNumber: number; customer: { name: string }; items: OrderItem[]; grandTotal: number; orderedAt: string; status: string; }
+interface Order { _id: string; tableNumber: number; customer: { name: string }; items: OrderItem[]; grandTotal: number; orderedAt: string; status: string; payment?: { mode: string; status: string; transactionId?: string }; }
 
 export default function PaymentsPage() {
   const router = useRouter();
@@ -26,6 +26,9 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [paying, setPaying] = useState(false);
   const [paid, setPaid] = useState(false);
+  const [mode, setMode] = useState<"CASH" | "ONLINE">("CASH");
+  const [pendingMode, setPendingMode] = useState<"CASH" | "ONLINE" | null>(null);
+  const [placedMode, setPlacedMode] = useState<"CASH" | "ONLINE">("CASH");
   const [noSession, setNoSession] = useState(false);
 
   useEffect(() => {
@@ -37,6 +40,10 @@ export default function PaymentsPage() {
         setCart(payData.cart);
         setGrandTotal(payData.grandTotal);
         setTableNumber(payData.tableNumber);
+        if (payData.pendingCheckoutMode === "CASH" || payData.pendingCheckoutMode === "ONLINE") {
+          setMode(payData.pendingCheckoutMode);
+          setPendingMode(payData.pendingCheckoutMode);
+        }
       } else {
         setNoSession(true);
       }
@@ -48,7 +55,8 @@ export default function PaymentsPage() {
   const handlePay = async () => {
     setPaying(true);
     try {
-      await processCheckout();
+      const result = await processCheckout(mode);
+      setPlacedMode(result.payment.mode);
       setPaid(true);
       setCart([]);
       setGrandTotal(0);
@@ -56,6 +64,11 @@ export default function PaymentsPage() {
       const ordersData = await fetchMyPayments();
       setPastOrders(ordersData.tableOrders);
     } catch (err: unknown) {
+      const summary = await fetchPaymentSummary().catch(() => null);
+      if (summary?.pendingCheckoutMode === "CASH" || summary?.pendingCheckoutMode === "ONLINE") {
+        setMode(summary.pendingCheckoutMode);
+        setPendingMode(summary.pendingCheckoutMode);
+      }
       alert(err instanceof Error ? err.message : "Could not place order");
     } finally {
       setPaying(false);
@@ -104,8 +117,8 @@ export default function PaymentsPage() {
                   <div className={styles.successBanner}>
                     <span className={styles.successIcon}>✓</span>
                     <div>
-                      <h3>Order Placed</h3>
-                      <p>Please pay cash at the counter. Your order stays unpaid until staff confirms collection.</p>
+                      <h3>{placedMode === "ONLINE" ? "Demo Payment Complete" : "Order Placed"}</h3>
+                      <p>{placedMode === "ONLINE" ? "The mock gateway confirmed this payment. No real money was charged." : "Please pay cash at the counter. Your order stays unpaid until staff confirms collection."}</p>
                     </div>
                     <button
                       onClick={() => router.push("/orders")}
@@ -142,12 +155,20 @@ export default function PaymentsPage() {
                       <span>₹{grandTotal}</span>
                     </div>
 
+                    <fieldset className={styles.paymentOptions} disabled={paying || pendingMode !== null}>
+                      <legend>Payment method</legend>
+                      <label><input type="radio" name="paymentMode" checked={mode === "CASH"} onChange={() => setMode("CASH")} /> Cash at counter</label>
+                      <label><input type="radio" name="paymentMode" checked={mode === "ONLINE"} onChange={() => setMode("ONLINE")} /> Online (demo gateway)</label>
+                    </fieldset>
+                    {pendingMode && <p>A payment is already in progress. Retry this method to finish checkout.</p>}
+
                     <button
                       onClick={handlePay}
                       disabled={paying}
                       className={styles.payBtn}
                     >
-                      {paying ? "Placing order…" : `Place order · Pay ₹${grandTotal} at counter`}
+                      {paying ? mode === "ONLINE" ? "Processing demo payment…" : "Placing order…" :
+                        mode === "ONLINE" ? `Pay ₹${grandTotal} online (demo)` : `Place order · Pay ₹${grandTotal} at counter`}
                     </button>
                   </div>
                 )}

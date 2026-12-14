@@ -240,7 +240,7 @@ export default function ManagerDashboardPage() {
                     {new Date(order.orderedAt).toLocaleTimeString()}
                   </span>
                 </div>
-                <p>Payment: {order.payment?.status === "PENDING" ? "Cash due" : order.payment?.status || "Unrecorded"}</p>
+                <p>Payment: {order.payment?.status === "PENDING" ? order.payment.mode === "ONLINE" ? "Demo payment processing" : "Cash due" : order.payment?.mode === "ONLINE" && order.payment.status === "CAPTURED" ? "Demo online paid" : order.payment?.status || "Unrecorded"}</p>
                 {order.payment?.mode === "CASH" && order.payment.status === "PENDING" && (
                   <div>
                     <button className={styles.acceptBtn} onClick={() => handleConfirmCash(order._id)}>Confirm cash collected</button>

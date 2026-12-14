@@ -6,6 +6,7 @@ const sessions = require("../models/tableSessions");
 const bookings = require("../models/bookings");
 const orders = require("../models/orders");
 const dayGate = require("./dayGate");
+const { settleOnlineOrder } = require("./mockPaymentGateway");
 const { ConflictError, NotFoundError } = require("../utils/errors");
 
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -28,8 +29,8 @@ async function issueBookingCode(tableId) {
 }
 
 async function finishSession(session, reason) {
-    if (await orders.countPendingCashForSession(session._id)) {
-        throw new ConflictError("Confirm or void pending cash orders before ending this visit");
+    if (await orders.countPendingForSession(session._id)) {
+        throw new ConflictError("Settle pending payments before ending this visit");
     }
     if (session.status === "active") {
         const result = reason === "expired" ?
@@ -70,17 +71,27 @@ async function reconcileExpiredSessionsWithinGate() {
             if (!(error instanceof ConflictError)) throw error;
         }
     }
+    const stale = await sessions.findStaleCheckouts(new Date(Date.now() - STALE_CHECKOUT_MS));
+    for (const session of stale) {
+        const order = session.checkoutId && await orders.findByCheckoutId(session.checkoutId);
+        if (!order) {
+            await sessions.releaseStaleCheckout(session._id, session.checkoutId);
+            continue;
+        }
+        try {
+            if (order.payment?.mode === "ONLINE" && order.payment.status === "PENDING") {
+                await settleOnlineOrder(order);
+            }
+            await sessions.completeCheckout(session._id, session.checkoutId);
+        } catch (error) {
+            // A provider outage must leave the cart and order intact for retry.
+            console.error("[payments] retry failed:", error.message);
+        }
+    }
     const expired = await sessions.findExpired();
     for (const session of expired) {
-        let current = session;
-        if (session.checkoutLock) {
-            const started = session.checkoutStartedAt && session.checkoutStartedAt.getTime();
-            if (!started || Date.now() - started < STALE_CHECKOUT_MS) continue;
-            const order = session.checkoutId && await orders.findByCheckoutId(session.checkoutId);
-            if (order) await sessions.completeCheckout(session._id, session.checkoutId);
-            else await sessions.releaseCheckout(session._id);
-            current = await sessions.findById(String(session._id));
-        }
+        const current = session.checkoutLock ? await sessions.findById(String(session._id)) : session;
+        if (current?.checkoutLock) continue;
         try {
             if (current) await finishSession(current, "expired");
         } catch (error) {
@@ -93,7 +104,7 @@ async function reconcileExpiredSessionsWithinGate() {
     for (const table of occupied) {
         if (table.occupiedAt && Date.now() - new Date(table.occupiedAt).getTime() < 60000) continue;
         const active = await sessions.countActiveForTable(table._id);
-        if (active === 0 && !(await orders.countPendingCashForTable(table.tableNumber))) {
+        if (active === 0 && !(await orders.countPendingForTable(table.tableNumber))) {
             await tables.startCleaning(table._id);
         }
     }
@@ -106,8 +117,8 @@ async function markTableReady(id) {
     if (await sessions.countActiveForTable(table._id)) {
         throw new ConflictError("An active session still belongs to this table");
     }
-    if (await orders.countPendingCashForTable(table.tableNumber)) {
-        throw new ConflictError("Confirm or void pending cash orders before releasing this table");
+    if (await orders.countPendingForTable(table.tableNumber)) {
+        throw new ConflictError("Settle pending payments before releasing this table");
     }
     const previous = await tables.markReady(id);
     if (!previous) throw new ConflictError("Table is no longer being cleaned");

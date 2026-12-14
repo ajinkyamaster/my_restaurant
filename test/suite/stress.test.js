@@ -61,4 +61,24 @@ test("demo-scale concurrency: booking, cart, checkout and reads", async (t) => {
         const control = await app.db.collection("serviceControl").findOne({ _id: "service-day" });
         assert.equal(control.inFlight, 0);
     });
+
+    await t.test("12 concurrent demo online checkouts capture one order", async () => {
+        const diner = await app.client().init();
+        const code = expectStatus(await manager.request("POST",
+            `/api/manager/tables/${app.tableIds[1]}/booking-code`, {}), 200).code;
+        expectStatus(await diner.request("POST", "/api/bookTable",
+            { name: "Online diner", tableNumber: 2, bookingCode: code }), 200);
+        expectStatus(await diner.request("POST", "/api/cart/add",
+            { menuItemId: String(app.itemId), quantity: 1 }), 200);
+        const responses = await Promise.allSettled(Array.from({ length: 12 }, () =>
+            diner.request("POST", "/api/checkout", { mode: "ONLINE" })));
+        assert.ok(responses.every((result) => result.status === "fulfilled"));
+        assert.ok(responses.some((result) => result.value.status === 200));
+        assert.ok(responses.every((result) => [200, 409].includes(result.value.status)));
+        const orders = await app.db.collection("orders").find({ tableNumber: 2 }).toArray();
+        assert.equal(orders.length, 1);
+        assert.equal(orders[0].payment.status, "CAPTURED");
+        assert.match(orders[0].payment.transactionId, /^mock_[0-9a-f]{32}$/);
+        expectStatus(await diner.request("POST", "/api/endSession", {}), 200);
+    });
 });

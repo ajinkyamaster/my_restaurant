@@ -91,6 +91,7 @@ async function fixture() {
     process.env.JWT_SECRET = "suite-only-secret".padEnd(48, "0");
     process.env.FRONTEND_URL = "http://localhost:3000";
     process.env.DB_NAME = "restaurant_test_suite";
+    process.env.MOCK_GATEWAY_DELAY_MS = "40";
     const mongo = await MongoMemoryServer.create();
     process.env.MONGO_URI = mongo.getUri();
     const database = require("../../data/database");
@@ -109,6 +110,7 @@ async function fixture() {
     const itemId = (await db.collection("menu").insertOne({ name: "Demo meal", price: 125 })).insertedId;
     const server = require("../../app").listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
+    require("../../services/mockPaymentGateway").setGatewayPort(server.address().port);
     const base = `http://127.0.0.1:${server.address().port}`;
     const coverage = new Set();
     return {

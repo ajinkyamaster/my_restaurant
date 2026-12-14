@@ -133,6 +133,18 @@
   transition: all var(--transition-fast);
 }
 
+.paymentOptions {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: var(--space-lg);
+  border: 1px solid var(--border-gold);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+}
+
+.paymentOptions label { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+.paymentOptions input { accent-color: var(--gold); }
+
 .payBtn:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--gold-light), var(--gold));
   box-shadow: var(--shadow-gold);

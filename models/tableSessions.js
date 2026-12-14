@@ -77,6 +77,12 @@ const releaseCheckout = async (id) => {
     );
 };
 
+const releaseStaleCheckout = async (id, checkoutId) => getDb().collection(COLLECTION).updateOne(
+    { _id: new ObjectId(id), checkoutId, checkoutLock: true },
+    { $set: { checkoutLock: false, updatedAt: new Date() },
+        $unset: { checkoutId: "", checkoutStartedAt: "" } }
+);
+
 const completeCheckout = async (id, checkoutId) => {
     const db = getDb();
     return db.collection(COLLECTION).updateOne(
@@ -128,6 +134,11 @@ const findExpired = async () => getDb().collection(COLLECTION).find({
     status: "active", expiresAt: { $lte: new Date() }
 }).limit(100).toArray();
 
+const findStaleCheckouts = async (cutoff) => getDb().collection(COLLECTION).find({
+    status: "active", checkoutLock: true,
+    $or: [{ checkoutStartedAt: { $lte: cutoff } }, { checkoutStartedAt: { $exists: false } }]
+}).limit(100).toArray();
+
 const findPendingCleanup = async () => getDb().collection(COLLECTION).find({
     cleanupPending: true, status: { $in: ["ended", "expired"] }
 }).limit(100).toArray();
@@ -155,11 +166,13 @@ module.exports = {
     setCart,
     claimForCheckout,
     releaseCheckout,
+    releaseStaleCheckout,
     completeCheckout,
     end,
     countActiveForTable,
     expire,
     findExpired,
+    findStaleCheckouts,
     findPendingCleanup,
     completeCleanup,
     completeAllCleanup,

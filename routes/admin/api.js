@@ -71,7 +71,9 @@ router.get("/dashboard", async (req, res) => {
   const cleaningTables = tables.filter((t) => t.state === tablesModel.STATES.CLEANING).length;
 
   // Orders store `grandTotal`. Reading a non-existent `totalAmount` reported ₹0.
-  const totalRevenue = orders.filter((o) => o.payment?.status === "CAPTURED")
+  const totalRevenue = orders.filter((o) => o.payment?.mode === "CASH" && o.payment.status === "CAPTURED")
+    .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
+  const mockOnlineSales = orders.filter((o) => o.payment?.mode === "ONLINE" && o.payment.status === "CAPTURED")
     .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
   const simulatedSales = orders.filter((o) => o.payment?.mode === "SIMULATED")
     .reduce((sum, order) => sum + (Number(order.grandTotal) || 0), 0);
@@ -89,6 +91,7 @@ router.get("/dashboard", async (req, res) => {
       totalOrders: orders.length,
       totalManagers: managers.length,
       totalRevenue: Math.round(totalRevenue * 100) / 100,
+      mockOnlineSales: Math.round(mockOnlineSales * 100) / 100,
       pendingCash: Math.round(pendingCash * 100) / 100,
       simulatedSales: Math.round(simulatedSales * 100) / 100
     }

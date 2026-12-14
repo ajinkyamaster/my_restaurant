@@ -53,17 +53,19 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 ### Ordering Flow
 1. Book a table → session created (links customer, table, cart)
 2. Browse digital menu → add items to cart
-3. Review cart → place an order for cash payment at the counter
+3. Review cart → choose cash at counter or online demo payment → place an order
 4. View order history
 
 ### Payment
 - Checkout creates a `CASH/PENDING` order. The guest pays at the counter; only a manager can mark cash collected. The manager can void an unpaid order with a recorded reason.
-- The customer sees `PAY AT COUNTER` until staff confirms collection. The dashboard counts only confirmed cash as captured revenue. Older demo orders remain labeled `SIMULATED` and do not count as revenue. There is no online card or UPI gateway.
+- Online checkout creates an `ONLINE/PENDING` order, then the backend calls `POST /api/mock-gateway/charge` over loopback HTTP. The endpoint authenticates the server with an in-process key, returns a Promise after a fixed delay (1.5 seconds by default), and reports success with a deterministic transaction ID. The backend validates the reply and marks the order `CAPTURED`. This is a fake gateway: no real card, UPI, bank, or money transfer is involved.
+- The checkout ID is the gateway idempotency key. The unique order index and conditional capture prevent duplicate orders and payments when requests race or retry. If the gateway call fails, the order and cart stay pending; retrying online checkout resumes the same order. After two minutes, reconciliation also retries interrupted online payments. A pending payment blocks session end, table release, and day close.
+- The customer sees `PAY AT COUNTER` until staff confirms cash collection, or `DEMO PAID` after mock online success. The dashboard reports confirmed cash separately from demo online payments. Older demo orders remain labeled `SIMULATED`.
 
 ### End Session
-- Customer ends session after dining and after the manager confirms or voids every pending cash order for that visit. An expired visit also stays occupied until its cash is settled.
+- Customer ends session after dining and after every payment for that visit is settled. An expired visit also stays occupied while payment is pending.
 - Clears the cart, invalidates the session, and anonymizes the name on its booking and orders.
-- Moves the table to `CLEANING`. Staff must confirm cleaning and no cash can remain pending before it becomes `AVAILABLE` again. Orders remain for reporting.
+- Moves the table to `CLEANING`. Staff must confirm cleaning and no payment can remain pending before it becomes `AVAILABLE` again. Orders remain for reporting.
 
 ---
 
@@ -79,11 +81,11 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 
 ## Admin Panel
 
-- Dashboard with live stats (available, occupied, cleaning, orders, bookings, captured revenue, cash pending, legacy simulated sales)
+- Dashboard with live stats (available, occupied, cleaning, orders, bookings, collected cash, demo online payments, cash pending, legacy simulated sales)
 - CRUD: menu items & available tables; occupied/cleaning tables cannot be edited or deleted.
 - View bookings with active, ended, or expired status
 - Manage managers & admins (create, vacate)
-- **Close Service Day:** waits for in-progress operations, rejects unresolved cash orders, archives bookings and orders without deleting history, closes open sessions, invalidates unused booking codes, and moves occupied tables to cleaning. Archived records are available from `GET /api/admin/archive?limit=50&offset=0` (both collections are paged independently).
+- **Close Service Day:** waits for in-progress operations, rejects unresolved payments, archives bookings and orders without deleting history, closes open sessions, invalidates unused booking codes, and moves occupied tables to cleaning. Archived records are available from `GET /api/admin/archive?limit=50&offset=0` (both collections are paged independently).
 
 ---
 
@@ -103,14 +105,16 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 | `POST` | `/api/manager/orders/:id/status` | Manager | Advance `PREPARING`, `READY`, or `SERVED` in order |
 | `POST` | `/api/manager/orders/:id/confirm-cash` | Manager | Confirm cash received, atomically and once |
 | `POST` | `/api/manager/orders/:id/void-cash` | Manager | Void unpaid cash with `reason` (3–200 characters) |
+| `POST` | `/api/checkout` | Customer | Place an order with `{ "mode": "CASH" }` or `{ "mode": "ONLINE" }` (cash is the default) |
+| `POST` | `/api/mock-gateway/charge` | Internal server call | Delayed fake gateway response; requires the in-process service key |
 | `POST` | `/api/bookTable` | Customer | Send `name`, `tableNumber`, `bookingCode` |
 | `POST` | `/api/endSession` | Customer | End the session and start cleaning |
 
 The code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before sharing it; a code shared remotely can still be misused during its short lifetime.
 
-The API reconciles expired sessions and interrupted cleanup on startup, every minute, and before table reads or bookings. A cleanup failure leaves a persistent marker; the customer's end request can retry it, and the reconciler retries it automatically. An expired or orphaned occupied table is sent to cleaning after cash is settled. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
+The API reconciles expired sessions and interrupted cleanup on startup, every minute, and before table reads or bookings. A cleanup failure leaves a persistent marker; the customer's end request can retry it, and the reconciler retries it automatically. An expired or orphaned occupied table is sent to cleaning after payment is settled. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
 
-Checkout uses an atomic session claim with a persistent checkout ID. A unique order index prevents duplicate inserts; if an order insert succeeds but completion fails, retry finds the same order and finishes the session. Cart writes use a version check and are rejected during checkout. A cash payment remains pending until a manager attests that money was collected; the app does not process online payments.
+Checkout uses an atomic session claim with a persistent checkout ID. A unique order index prevents duplicate inserts; if an order insert succeeds but completion fails, retry finds the same order and finishes the session. Cart writes use a version check and are rejected during checkout. A cash payment remains pending until a manager attests that money was collected. Online payments use the internal mock gateway and are only suitable for demonstrations.
 
 Day close uses one MongoDB control document as a gate. Booking, checkout, session end, staff table actions, order updates, and session reconciliation increment an in-flight counter only while the gate is open. Day close atomically switches it to closing, waits for those operations to finish, and then archives. New actions receive HTTP 409 during the close. If a checkout lock is left by an interrupted request, retry that checkout before closing the day. Once archiving starts, an error leaves the gate closed. Stop every API instance and run `RECOVERY_CONFIRM_OFFLINE=1 npm run recover:day` with the normal database environment to finish the idempotent archive. If archiving had not started, the command clears stale operations and reopens the gate. Restart the API after recovery. Do not run recovery while any API instance is serving requests.
 
@@ -224,4 +228,4 @@ Before deploying this schema migration against an existing database, take a Mong
 - JWT auth for all three panels: 15-minute access token + rotating refresh token
 - Complete backend suite ([test guide](test/README.md)) and 62-check security regression covering CSRF, JWT forgery,
   refresh replay, NoSQL injection, price tampering, IDOR and booking/checkout races
-- Idempotent cash-at-counter checkout, staff-confirmed cleaning, and archive-based day close
+- Idempotent cash and demo online checkout, staff-confirmed cleaning, and archive-based day close

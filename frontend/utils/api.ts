@@ -32,7 +32,7 @@ export const fetchOrders = () => get("/orders");
 // Payments
 export const fetchPaymentSummary = () => get("/payments");
 export const fetchMyPayments = () => get("/myPayments");
-export const processCheckout = () => post("/checkout");
+export const processCheckout = (mode: "CASH" | "ONLINE" = "CASH") => post("/checkout", { mode });
 
 // Tables & Booking
 export const fetchTables = () => get("/tables");

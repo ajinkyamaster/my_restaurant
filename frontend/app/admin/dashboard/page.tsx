@@ -16,6 +16,7 @@ interface DashboardStats {
   totalManagers: number;
   totalRevenue: number;
   pendingCash: number;
+  mockOnlineSales: number;
   simulatedSales: number;
 }
 
@@ -98,7 +99,12 @@ export default function AdminDashboardPage() {
             <div className={styles.statCard}>
               <div className={styles.statIcon}>💰</div>
               <div className={styles.statValue}>₹{stats.totalRevenue.toLocaleString()}</div>
-              <div className={styles.statLabel}>Captured Revenue</div>
+              <div className={styles.statLabel}>Cash Collected</div>
+            </div>
+            <div className={styles.statCard}>
+              <div className={styles.statIcon}>💳</div>
+              <div className={styles.statValue}>₹{stats.mockOnlineSales.toLocaleString()}</div>
+              <div className={styles.statLabel}>Demo Online Payments</div>
             </div>
             <div className={styles.statCard}>
               <div className={styles.statIcon}>🧾</div>

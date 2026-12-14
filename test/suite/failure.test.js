@@ -111,4 +111,61 @@ test("failure handling: validation, unhealthy dependencies and rejected promises
         expectStatus(await guest.request("POST", "/api/checkout", {}), 200);
         assert.equal(await app.db.collection("orders").countDocuments({ tableNumber: 1 }), 1);
     });
+
+    await t.test("mock gateway outage preserves the order and recovers on retry", async () => {
+        const code = expectStatus(await manager.request("POST",
+            `/api/manager/tables/${app.tableIds[1]}/booking-code`, {}), 200).code;
+        expectStatus(await guest.request("POST", "/api/bookTable",
+            { name: "Online retry guest", tableNumber: 2, bookingCode: code }), 200);
+        expectStatus(await guest.request("POST", "/api/cart/add",
+            { menuItemId: String(app.itemId), quantity: 1 }), 200);
+        const originalFetch = global.fetch;
+        global.fetch = (url, options) => String(url).endsWith("/api/mock-gateway/charge") ?
+            Promise.resolve(new Response(JSON.stringify({ error: "mock outage" }),
+                { status: 503, headers: { "Content-Type": "application/json" } })) : originalFetch(url, options);
+        try {
+            expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 503);
+        } finally {
+            global.fetch = originalFetch;
+        }
+        const pending = await app.db.collection("orders").findOne({ tableNumber: 2 });
+        assert.equal(pending.payment.status, "PENDING");
+        expectStatus(await manager.request("POST", "/api/manager/acceptOrder",
+            { orderId: String(pending._id) }), 409);
+        assert.equal(expectStatus(await guest.request("GET", "/api/cart"), 200).cart.length, 1);
+        expectStatus(await guest.request("POST", "/api/endSession", {}), 409);
+        expectStatus(await admin.request("POST", "/api/admin/reset", {}), 409);
+        expectStatus(await guest.request("POST", "/api/checkout", { mode: "CASH" }), 409);
+        const retry = expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 200);
+        assert.equal(retry.orderId, String(pending._id));
+        assert.equal(retry.payment.status, "CAPTURED");
+        assert.equal(await app.db.collection("orders").countDocuments({ tableNumber: 2 }), 1);
+        expectStatus(await guest.request("POST", "/api/endSession", {}), 200);
+    });
+
+    await t.test("stale online checkout is settled by reconciliation", async () => {
+        const diner = await app.client().init();
+        const code = expectStatus(await manager.request("POST",
+            `/api/manager/tables/${app.tableIds[2]}/booking-code`, {}), 200).code;
+        expectStatus(await diner.request("POST", "/api/bookTable",
+            { name: "Interrupted guest", tableNumber: 3, bookingCode: code }), 200);
+        expectStatus(await diner.request("POST", "/api/cart/add",
+            { menuItemId: String(app.itemId), quantity: 1 }), 200);
+        const orders = require("../../models/orders");
+        const original = orders.captureOnline;
+        orders.captureOnline = async () => { throw new Error("injected capture failure"); };
+        try {
+            expectStatus(await diner.request("POST", "/api/checkout", { mode: "ONLINE" }), 500);
+        } finally {
+            orders.captureOnline = original;
+        }
+        assert.equal(expectStatus(await diner.request("GET", "/api/payments"), 200).pendingCheckoutMode, "ONLINE");
+        await app.db.collection("tableSessions").updateOne({ tableNumber: 3, status: "active" },
+            { $set: { checkoutStartedAt: new Date(Date.now() - 180000) } });
+        await require("../../services/tableLifecycle").reconcileExpiredSessions();
+        const order = await app.db.collection("orders").findOne({ tableNumber: 3 });
+        assert.equal(order.payment.status, "CAPTURED");
+        assert.equal(expectStatus(await diner.request("GET", "/api/cart"), 200).cart.length, 0);
+        expectStatus(await diner.request("POST", "/api/endSession", {}), 200);
+    });
 });
