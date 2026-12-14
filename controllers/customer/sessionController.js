@@ -1,9 +1,9 @@
-const { getTableSession } = require("../../services/tableSession");
+const { getTableSessionForClosure } = require("../../services/tableSession");
 const { finishSession } = require("../../services/tableLifecycle");
 const jwtLib = require("../../auth/jwt");
 
 async function apiEndSession(req, res) {
-    const session = await getTableSession(req);
+    const session = await getTableSessionForClosure(req);
     if (!session) {
         return res.json({ success: true, message: "No active session" });
     }

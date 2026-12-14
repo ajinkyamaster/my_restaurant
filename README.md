@@ -61,9 +61,9 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 - The customer sees `PAY AT COUNTER` until staff confirms collection. The dashboard counts only confirmed cash as captured revenue. Older demo orders remain labeled `SIMULATED` and do not count as revenue. There is no online card or UPI gateway.
 
 ### End Session
-- Customer ends session after dining
+- Customer ends session after dining and after the manager confirms or voids every pending cash order for that visit. An expired visit also stays occupied until its cash is settled.
 - Clears the cart, invalidates the session, and anonymizes the name on its booking and orders.
-- Moves the table to `CLEANING`. Staff must confirm cleaning before it becomes `AVAILABLE` again. Orders remain for reporting.
+- Moves the table to `CLEANING`. Staff must confirm cleaning and no cash can remain pending before it becomes `AVAILABLE` again. Orders remain for reporting.
 
 ---
 
@@ -108,11 +108,11 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 
 The code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before sharing it; a code shared remotely can still be misused during its short lifetime.
 
-The API reconciles expired sessions on startup, every minute, and before table reads or bookings. An expired or orphaned occupied table is sent to cleaning. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
+The API reconciles expired sessions and interrupted cleanup on startup, every minute, and before table reads or bookings. A cleanup failure leaves a persistent marker; the customer's end request can retry it, and the reconciler retries it automatically. An expired or orphaned occupied table is sent to cleaning after cash is settled. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
 
 Checkout uses an atomic session claim with a persistent checkout ID. A unique order index prevents duplicate inserts; if an order insert succeeds but completion fails, retry finds the same order and finishes the session. Cart writes use a version check and are rejected during checkout. A cash payment remains pending until a manager attests that money was collected; the app does not process online payments.
 
-Day close uses one MongoDB control document as a gate. Booking, checkout, session end, staff table actions, and order updates increment an in-flight counter only while the gate is open. Day close atomically switches it to closing, waits for those operations to finish, and then archives. New actions receive HTTP 409 during the close. If a checkout lock is left by an interrupted request, retry that checkout before closing the day. If a process dies during day close, the gate fails closed; restore service only after checking the interrupted archive and the `serviceControl` document.
+Day close uses one MongoDB control document as a gate. Booking, checkout, session end, staff table actions, order updates, and session reconciliation increment an in-flight counter only while the gate is open. Day close atomically switches it to closing, waits for those operations to finish, and then archives. New actions receive HTTP 409 during the close. If a checkout lock is left by an interrupted request, retry that checkout before closing the day. Once archiving starts, an error leaves the gate closed. Stop every API instance and run `RECOVERY_CONFIRM_OFFLINE=1 npm run recover:day` with the normal database environment to finish the idempotent archive. If archiving had not started, the command clears stale operations and reopens the gate. Restart the API after recovery. Do not run recovery while any API instance is serving requests.
 
 ---
 
@@ -176,10 +176,12 @@ For a new database, create its first admin once with `BOOTSTRAP_ADMIN_USERNAME` 
 `BOOTSTRAP_ADMIN_PASSWORD` (8–128 characters) set in the environment, then run
 `npm run bootstrap:admin`. The command refuses to run if an admin already exists.
 
-Auth model: a 15-minute JWT access token plus an opaque 7-day refresh token, both in
-httpOnly cookies. Refresh tokens are stored hashed in MongoDB, rotated on every use, and
-revoked as a family if a used token is replayed. Staff tokens are re-validated against the
-account on every request, so deleting a manager revokes access immediately.
+Auth model: a 15-minute JWT access token plus an opaque refresh token with a maximum
+seven-day family lifetime, both in httpOnly cookies. Refresh token hashes and their use
+history live in one MongoDB family document; rotation is atomic and replay revokes the
+family, including access tokens already issued from it. Staff tokens are re-validated
+against the family and account on every request. Existing staff sessions from before
+this change must sign in again; the previous refresh-token collection expires naturally.
 
 State-changing requests must send `X-CSRF-Token` with the value returned by any API
 response (or `GET /api/csrf`); the browser cookie alone is not enough.

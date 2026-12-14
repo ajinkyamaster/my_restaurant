@@ -8,8 +8,8 @@ const tablesModel = require("../../models/tables");
 const bookingsModel = require("../../models/bookings");
 const ordersModel = require("../../models/orders");
 const managerModel = require("../../models/manager");
-const tableSessions = require("../../models/tableSessions");
 const lifecycle = require("../../services/tableLifecycle");
+const serviceDay = require("../../services/serviceDay");
 const { getDb } = require("../../data/database");
 
 const { resolveUser, requireRole } = require("../../middleware/auth");
@@ -270,27 +270,7 @@ router.post("/admins/create", async (req, res) => {
 
 // ─── Reset ───────────────────────────────────────────────
 router.post("/reset", async (req, res) => {
-  await dayGate.beginClose();
-  let completed = false;
-  try {
-    await dayGate.waitForOperations();
-    const pending = await getDb().collection("tableSessions").countDocuments({
-      status: "active", checkoutLock: true
-    });
-    if (pending) throw new ConflictError("Wait for in-progress checkouts before closing the day");
-    const unpaid = await getDb().collection("orders").countDocuments({
-      archivedAt: { $exists: false }, "payment.mode": "CASH", "payment.status": "PENDING"
-    });
-    if (unpaid) throw new ConflictError("Confirm or void pending cash orders before closing the day");
-    await tableSessions.closeAllActive();
-    await bookingsModel.archiveAll();
-    await ordersModel.archiveAll();
-    await tablesModel.startCleaningAllOccupied();
-    await tablesModel.invalidateBookingCodes();
-    completed = true;
-  } finally {
-    await dayGate.endClose(completed);
-  }
+  await serviceDay.closeDay();
   res.json({ success: true, message: "Day archived; occupied tables require cleaning confirmation" });
 });
 

@@ -47,6 +47,9 @@ const ensureIndexes = async () => {
         ["refreshTokens", { tokenHash: 1 }, { unique: true, name: "uniq_refresh_hash" }],
         ["refreshTokens", { familyId: 1 }, { name: "idx_refresh_family" }],
         ["refreshTokens", { expiresAt: 1 }, { expireAfterSeconds: 0, name: "ttl_refresh_expiry" }],
+        ["refreshFamilies", { currentHash: 1 }, { unique: true, name: "uniq_refresh_family_current" }],
+        ["refreshFamilies", { usedHashes: 1 }, { name: "idx_refresh_family_used" }],
+        ["refreshFamilies", { expiresAt: 1 }, { expireAfterSeconds: 0, name: "ttl_refresh_family_expiry" }],
         ["tableSessions", { purgeAt: 1 }, { expireAfterSeconds: 0, name: "ttl_table_session_purge" }],
         ["tableSessions", { tableId: 1, status: 1 }, { name: "idx_table_session_table" }],
         ["tableTurnovers", { tableId: 1, occupiedAt: 1 },
@@ -93,6 +96,10 @@ const migrateLegacyData = async () => {
         { status: { $in: ["ended", "expired"] }, purgeAt: { $exists: false } },
         { $set: { cart: [], purgeAt: new Date(Date.now() + 30 * 86400000) },
             $unset: { customerName: "" } }
+    );
+    await db.collection("tableSessions").updateMany(
+        { status: { $in: ["ended", "expired"] }, cleanupPending: { $exists: false } },
+        { $set: { cleanupPending: true } }
     );
     // Older bookings were keyed only by table number. Attach the latest one
     // to each active visit before defaulting prior visits to closed.

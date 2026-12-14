@@ -40,6 +40,7 @@ async function main() {
     const ordersModel = require("../models/orders");
     const bookingsModel = require("../models/bookings");
     const dayGate = require("../services/dayGate");
+    const serviceDay = require("../services/serviceDay");
     const adminHash = await bcrypt.hash("AdminPass123", 10);
     const managerHash = await bcrypt.hash("ManagerPass123", 10);
     await db.collection("admins").insertOne({ username: "admin", password: adminHash, tokenVersion: 0 });
@@ -99,6 +100,7 @@ async function main() {
 
         const order = (await manager.request("GET", "/api/manager/orders")).body.orders[0];
         assert.equal((await alice.request("POST", `/api/manager/orders/${order._id}/confirm-cash`)).status, 401);
+        assert.equal((await alice.request("POST", "/api/endSession")).status, 409);
         assert.equal((await manager.request("POST", `/api/manager/orders/${order._id}/confirm-cash`)).status, 200);
         assert.equal((await manager.request("POST", `/api/manager/orders/${order._id}/confirm-cash`)).status, 409);
         assert.equal((await db.collection("orders").findOne({ checkoutId: order.checkoutId })).payment.capturedBy.username, "manager");
@@ -133,6 +135,7 @@ async function main() {
         unblock();
         assert.equal((await pending).status, 200);
         ordersModel.createOrder = originalCreate;
+        assert.equal((await bob.request("POST", "/api/endSession")).status, 409);
         assert.equal((await bob.request("POST", "/api/cart/add", { menuItemId: item, quantity: 1 })).status, 200);
         await db.collection("tableSessions").updateOne({ tableNumber: 2, status: "active" },
             { $set: { checkoutLock: true, checkoutId: "stale-checkout-id",
@@ -151,9 +154,26 @@ async function main() {
             "Guest cancelled before collection");
         assert.equal((await admin.request("GET", "/api/admin/dashboard")).body.stats.totalRevenue, 200);
 
+        const originalCloseBooking = bookingsModel.closeBySessionId;
+        bookingsModel.closeBySessionId = async () => { throw new Error("injected cleanup failure"); };
+        assert.equal((await alice.request("POST", "/api/endSession")).status, 500);
+        const aliceSession = await db.collection("tableSessions").findOne({ tableNumber: 1, status: "ended" });
+        assert.equal(aliceSession.cleanupPending, true);
+        assert.equal((await db.collection("bookings").findOne({ tableSessionId: aliceSession._id })).status, "ACTIVE");
+        bookingsModel.closeBySessionId = originalCloseBooking;
         assert.equal((await alice.request("POST", "/api/endSession")).status, 200);
+        assert.equal((await db.collection("tableSessions").findOne({ _id: aliceSession._id })).cleanupPending, false);
+        assert.equal((await db.collection("bookings").findOne({ tableSessionId: aliceSession._id })).status, "ENDED");
         assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 1).state, "CLEANING");
         assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).status, 409);
+        const legacyUnpaid = await db.collection("orders").insertOne({
+            tableSessionId: aliceSession._id, tableNumber: 1, grandTotal: 10,
+            customer: { name: "Guest" }, payment: { mode: "CASH", status: "PENDING" },
+            orderedAt: new Date(), status: "PLACED"
+        });
+        assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/ready`)).status, 409);
+        assert.equal((await manager.request("POST", `/api/manager/orders/${legacyUnpaid.insertedId}/void-cash`,
+            { reason: "Legacy payment cancelled" })).status, 200);
         assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/ready`)).status, 200);
         assert.equal(await db.collection("tableTurnovers").countDocuments({ tableNumber: 1 }), 1);
         await db.collection("tableTurnovers").insertMany([60, 70, 80, 90].map((minutes, i) => ({
@@ -174,7 +194,12 @@ async function main() {
         const secondSession = await db.collection("tableSessions").findOne({ tableNumber: 1, status: "active" });
         await db.collection("tableSessions").updateOne({ _id: secondSession._id },
             { $set: { expiresAt: new Date(Date.now() - 1000) } });
+        bookingsModel.closeBySessionId = async () => { throw new Error("injected expiry cleanup failure"); };
+        assert.equal((await manager.request("GET", "/api/manager/turnover")).status, 500);
+        assert.equal((await db.collection("tableSessions").findOne({ _id: secondSession._id })).cleanupPending, true);
+        bookingsModel.closeBySessionId = originalCloseBooking;
         await alice.request("GET", "/api/tables");
+        assert.equal((await db.collection("tableSessions").findOne({ _id: secondSession._id })).cleanupPending, false);
         assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 1).state, "CLEANING");
         assert.equal((await admin.request("GET", "/api/admin/bookings")).body.bookings
             .find((b) => b.tableSessionId === String(secondSession._id)).status, "Booking Expired");
@@ -220,7 +245,34 @@ async function main() {
         assert.equal((await alice.request("POST", "/api/bookTable",
             { name: "Alice", tableNumber: 1, bookingCode: unusedCode })).status, 409);
         assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).inFlight, 0);
-        console.log("PASS: booking code, occupancy guards, idempotent checkout, cart lock, order stages, turnover, expiry, archive, day-close gate");
+        const originalArchiveOrders = ordersModel.archiveAll;
+        ordersModel.archiveAll = async () => { throw new Error("injected archive failure"); };
+        assert.equal((await admin.request("POST", "/api/admin/reset")).status, 500);
+        assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).closePhase, "ARCHIVING");
+        assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).status, 409);
+        ordersModel.archiveAll = originalArchiveOrders;
+        assert.equal(await serviceDay.recoverOffline(), "Finished interrupted day archive");
+        assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).state, "OPEN");
+        await dayGate.beginOperation(); // Simulate the counter left by a process crash.
+        assert.equal(await serviceDay.recoverOffline(), "Cleared stale operation count");
+        assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).inFlight, 0);
+        const staleSession = await sessions.create({ tableId: inserted.insertedIds[0],
+            tableNumber: 1, customerName: "Expired", ttlMs: 1000 });
+        await db.collection("tableSessions").updateOne({ _id: staleSession._id }, { $set: {
+            expiresAt: new Date(Date.now() - 1000), checkoutLock: true,
+            checkoutId: "stale-expired-checkout", checkoutStartedAt: new Date(Date.now() - 180000)
+        } });
+        await db.collection("orders").insertOne({ tableSessionId: staleSession._id,
+            checkoutId: "stale-expired-checkout", tableNumber: 1,
+            payment: { mode: "CASH", status: "CAPTURED" }, customer: { name: "Expired" },
+            orderedAt: new Date(), status: "PLACED" });
+        await db.collection("tables").updateOne({ _id: inserted.insertedIds[0] }, { $set: {
+            state: "OCCUPIED", isVacant: false, occupiedAt: new Date(Date.now() - 180000)
+        } });
+        await require("../services/tableLifecycle").reconcileExpiredSessions();
+        assert.equal((await db.collection("tableSessions").findOne({ _id: staleSession._id })).status, "expired");
+        assert.equal((await db.collection("tableSessions").findOne({ _id: staleSession._id })).cleanupPending, false);
+        console.log("PASS: booking, checkout, cash settlement, retryable cleanup, turnover, archive and offline recovery");
     } finally {
         server.close();
         await dbModule.closeDb();

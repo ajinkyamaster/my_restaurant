@@ -35,6 +35,16 @@ const anonymizeSession = async (sessionId) => getDb().collection(COLLECTION).upd
     { tableSessionId: sessionId }, { $set: { "customer.name": "Guest" } }
 );
 
+const countPendingCashForSession = async (sessionId) => getDb().collection(COLLECTION).countDocuments({
+    tableSessionId: sessionId, archivedAt: { $exists: false },
+    "payment.mode": "CASH", "payment.status": "PENDING"
+});
+
+const countPendingCashForTable = async (tableNumber) => getDb().collection(COLLECTION).countDocuments({
+    tableNumber, archivedAt: { $exists: false },
+    "payment.mode": "CASH", "payment.status": "PENDING"
+});
+
 /**
  * Orders belong to a table *session*, not to a table number. Keying history by
  * number leaked the previous diners' orders to whoever booked that table next.
@@ -92,5 +102,6 @@ module.exports = {
     anonymizeSession,
     acceptOrder,
     updateOrderStatus,
-    getOrdersBySessionId, confirmCash, voidCash
+    getOrdersBySessionId, confirmCash, voidCash,
+    countPendingCashForSession, countPendingCashForTable
 };

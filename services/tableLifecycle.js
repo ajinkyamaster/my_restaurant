@@ -5,6 +5,7 @@ const tables = require("../models/tables");
 const sessions = require("../models/tableSessions");
 const bookings = require("../models/bookings");
 const orders = require("../models/orders");
+const dayGate = require("./dayGate");
 const { ConflictError, NotFoundError } = require("../utils/errors");
 
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -27,28 +28,61 @@ async function issueBookingCode(tableId) {
 }
 
 async function finishSession(session, reason) {
-    const result = reason === "expired" ? await sessions.expire(session._id) : await sessions.end(session._id);
-    if (!result || result.matchedCount === 0) throw new ConflictError("Session is closed or checkout is in progress");
+    if (await orders.countPendingCashForSession(session._id)) {
+        throw new ConflictError("Confirm or void pending cash orders before ending this visit");
+    }
+    if (session.status === "active") {
+        const result = reason === "expired" ?
+            await sessions.expire(session._id, session.cartVersion) :
+            await sessions.end(session._id, session.cartVersion);
+        if (!result || result.matchedCount === 0) {
+            throw new ConflictError("Session changed or checkout is in progress");
+        }
+    } else if (session.status !== "ended" && session.status !== "expired") {
+        throw new ConflictError("Session is closed");
+    } else if (!session.cleanupPending) {
+        return;
+    }
     await Promise.all([
-        bookings.closeBySessionId(session._id, reason === "expired" ? "EXPIRED" : "ENDED"),
+        bookings.closeBySessionId(session._id, session.status === "expired" || reason === "expired" ? "EXPIRED" : "ENDED"),
         orders.anonymizeSession(session._id)
     ]);
     const active = await sessions.countActiveForTable(session.tableId, session._id);
     if (active === 0) await tables.startCleaning(session.tableId);
+    await sessions.completeCleanup(session._id);
 }
 
 async function reconcileExpiredSessions() {
+    if (!(await dayGate.tryBeginOperation())) return;
+    try {
+        await reconcileExpiredSessionsWithinGate();
+    } finally {
+        await dayGate.endOperation();
+    }
+}
+
+async function reconcileExpiredSessionsWithinGate() {
+    const pendingCleanup = await sessions.findPendingCleanup();
+    for (const session of pendingCleanup) {
+        try {
+            await finishSession(session, session.status);
+        } catch (error) {
+            if (!(error instanceof ConflictError)) throw error;
+        }
+    }
     const expired = await sessions.findExpired();
     for (const session of expired) {
+        let current = session;
         if (session.checkoutLock) {
             const started = session.checkoutStartedAt && session.checkoutStartedAt.getTime();
             if (!started || Date.now() - started < STALE_CHECKOUT_MS) continue;
             const order = session.checkoutId && await orders.findByCheckoutId(session.checkoutId);
             if (order) await sessions.completeCheckout(session._id, session.checkoutId);
             else await sessions.releaseCheckout(session._id);
+            current = await sessions.findById(String(session._id));
         }
         try {
-            await finishSession(session, "expired");
+            if (current) await finishSession(current, "expired");
         } catch (error) {
             if (!(error instanceof ConflictError)) throw error;
         }
@@ -59,7 +93,9 @@ async function reconcileExpiredSessions() {
     for (const table of occupied) {
         if (table.occupiedAt && Date.now() - new Date(table.occupiedAt).getTime() < 60000) continue;
         const active = await sessions.countActiveForTable(table._id);
-        if (active === 0) await tables.startCleaning(table._id);
+        if (active === 0 && !(await orders.countPendingCashForTable(table.tableNumber))) {
+            await tables.startCleaning(table._id);
+        }
     }
 }
 
@@ -69,6 +105,9 @@ async function markTableReady(id) {
     if (table.state !== tables.STATES.CLEANING) throw new ConflictError("Table is not being cleaned");
     if (await sessions.countActiveForTable(table._id)) {
         throw new ConflictError("An active session still belongs to this table");
+    }
+    if (await orders.countPendingCashForTable(table.tableNumber)) {
+        throw new ConflictError("Confirm or void pending cash orders before releasing this table");
     }
     const previous = await tables.markReady(id);
     if (!previous) throw new ConflictError("Table is no longer being cleaned");

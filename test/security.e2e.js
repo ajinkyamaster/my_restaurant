@@ -314,6 +314,34 @@ async function main() {
     `status ${family.status}`
   );
 
+  const racingClient = new Client(base);
+  await racingClient.login("manager", "manager", "ManagerPass123");
+  const racingOldToken = racingClient.rawCookie("rt");
+  const refreshFamilies = require("../models/refreshFamilies");
+  const originalRotate = refreshFamilies.rotate;
+  let rotationCommitted;
+  let releaseRotation;
+  const rotationCommittedPromise = new Promise((resolve) => { rotationCommitted = resolve; });
+  const rotationReleasePromise = new Promise((resolve) => { releaseRotation = resolve; });
+  refreshFamilies.rotate = async (...args) => {
+    const result = await originalRotate(...args);
+    rotationCommitted();
+    await rotationReleasePromise;
+    return result;
+  };
+  const firstConcurrentRefresh = racingClient.req("POST", "/api/auth/refresh", { csrf: true });
+  await rotationCommittedPromise;
+  const racingReplay = await replayer.req("POST", "/api/auth/refresh", {
+    csrf: true, headers: { Cookie: `rt=${racingOldToken}` }
+  });
+  releaseRotation();
+  const firstConcurrentResult = await firstConcurrentRefresh;
+  refreshFamilies.rotate = originalRotate;
+  const accessAfterReplay = await racingClient.req("GET", "/api/manager/orders");
+  check("replay during rotation revokes the family atomically",
+    firstConcurrentResult.status === 200 && racingReplay.status === 401 && accessAfterReplay.status === 401,
+    `refresh ${firstConcurrentResult.status}, replay ${racingReplay.status}, access ${accessAfterReplay.status}`);
+
   async function codeFor(tableNumber) {
     const table = await dbi.collection("tables").findOne({ tableNumber });
     const issued = await managerClient.req("POST", `/api/manager/tables/${table._id}/booking-code`,

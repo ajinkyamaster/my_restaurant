@@ -1,6 +1,7 @@
 const jwtLib = require("../auth/jwt");
 const adminModel = require("../models/admin");
 const managerModel = require("../models/manager");
+const refreshFamilies = require("../models/refreshFamilies");
 
 /**
  * Load the account behind an access token on every request.
@@ -36,6 +37,9 @@ async function resolveUser(req) {
 
     const currentVersion = Number(user.tokenVersion) || 0;
     if (currentVersion !== (Number(payload.tv) || 0)) return null;
+    if (typeof payload.fid !== "string") return null;
+    const family = await refreshFamilies.findActiveById(payload.fid);
+    if (!family || String(family.userId) !== String(user._id) || family.role !== payload.role) return null;
 
     return {
         id: String(user._id),

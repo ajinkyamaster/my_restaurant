@@ -18,6 +18,7 @@
     "start": "node app.js",
     "dev": "nodemon app.js",
     "bootstrap:admin": "node scripts/bootstrap-admin.js",
+    "recover:day": "node scripts/recover-day-close.js",
     "test:security": "node test/security.e2e.js",
     "test:turnover": "node test/turnover.e2e.js"
   },

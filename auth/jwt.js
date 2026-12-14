@@ -59,9 +59,9 @@ function baseCookieOptions(maxAge) {
     return options;
 }
 
-function signAccessToken({ id, role, tokenVersion }) {
+function signAccessToken({ id, role, tokenVersion, familyId }) {
     return jwt.sign(
-        { sub: String(id), role, tv: Number(tokenVersion) || 0 },
+        { sub: String(id), role, tv: Number(tokenVersion) || 0, fid: familyId },
         getSecret(),
         {
             algorithm: "HS256",
@@ -120,8 +120,8 @@ function setAccessCookie(res, token) {
     res.cookie(COOKIES.access, token, baseCookieOptions(ACCESS_TTL_SECONDS * 1000));
 }
 
-function setRefreshCookie(res, token) {
-    res.cookie(COOKIES.refresh, token, baseCookieOptions(REFRESH_TTL_MS));
+function setRefreshCookie(res, token, remainingMs = REFRESH_TTL_MS) {
+    res.cookie(COOKIES.refresh, token, baseCookieOptions(Math.max(0, remainingMs)));
 }
 
 function setTableCookie(res, token) {

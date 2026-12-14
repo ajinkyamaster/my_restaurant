@@ -3,6 +3,14 @@ const tableSessions = require("../models/tableSessions");
 
 /** Read the dine-in session referenced by the signed `ts` cookie. */
 async function getTableSession(req) {
+    const session = await getTableSessionForClosure(req);
+    if (!session || session.status !== "active") return null;
+    if (session.expiresAt.getTime() <= Date.now()) return null;
+    return session;
+}
+
+// A signed cookie may retry the finalization of its own closed session.
+async function getTableSessionForClosure(req) {
     const token = req.cookies ? req.cookies[jwtLib.COOKIES.table] : null;
     if (!token) return null;
 
@@ -14,9 +22,6 @@ async function getTableSession(req) {
     }
 
     const session = await tableSessions.findById(payload.sid);
-    if (!session || session.status !== "active") return null;
-    if (session.expiresAt.getTime() <= Date.now()) return null;
-
     return session;
 }
 
@@ -39,6 +44,7 @@ function cartTotal(cart) {
 
 module.exports = {
     getTableSession,
+    getTableSessionForClosure,
     startTableSession,
     cartTotal
 };
