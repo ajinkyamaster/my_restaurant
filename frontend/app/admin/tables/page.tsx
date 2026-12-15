@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Image from "next/image";
+import QRCode from "qrcode";
 import AdminLayout from "@/components/AdminLayout";
 import {
   fetchAdminTables,
   addTable,
   updateTable,
   deleteTable,
-  issueAdminTableCode,
   markAdminTableReady,
   fetchAdminTurnover,
 } from "@/utils/adminApi";
@@ -19,6 +20,7 @@ interface Table {
   capacity: number;
   isVacant: boolean;
   state: "AVAILABLE" | "OCCUPIED" | "CLEANING";
+  qrToken: string;
 }
 
 interface TurnoverEstimate {
@@ -35,7 +37,8 @@ export default function AdminTablesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
-  const [codes, setCodes] = useState<Record<string, string>>({});
+  const [qrTable, setQrTable] = useState<Table | null>(null);
+  const [qrImage, setQrImage] = useState("");
 
   // Add form
   const [showAdd, setShowAdd] = useState(false);
@@ -110,15 +113,13 @@ export default function AdminTablesPage() {
   const occupied = tables.filter((t) => t.state === "OCCUPIED").length;
   const cleaning = tables.filter((t) => t.state === "CLEANING").length;
 
-  const handleCode = async (id: string) => {
+  const handleQr = async (table: Table) => {
     try {
-      const result = await issueAdminTableCode(id);
-      setCodes((current) => ({ ...current, [id]: result.code }));
-      setTimeout(() => setCodes((current) => {
-        if (current[id] !== result.code) return current;
-        const next = { ...current }; delete next[id]; return next;
-      }), 5 * 60 * 1000);
-    } catch (err: unknown) { setMsg(err instanceof Error ? err.message : "Failed to issue code"); }
+      setQrTable(table);
+      setQrImage("");
+      setQrImage(await QRCode.toDataURL(`${window.location.origin}/booking/${table.qrToken}`,
+        { width: 320, margin: 2, errorCorrectionLevel: "M" }));
+    } catch (err: unknown) { setMsg(err instanceof Error ? err.message : "Failed to create QR code"); }
   };
 
   const handleReady = async (id: string) => {
@@ -130,6 +131,19 @@ export default function AdminTablesPage() {
     <AdminLayout>
       {msg && <div className={styles.successMsg}>{msg}</div>}
       {error && <div className={styles.errorMsg}>{error}</div>}
+      {qrTable && <div role="dialog" aria-modal="true" aria-label={`Table ${qrTable.tableNumber} QR code`}
+        style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.85)", display: "grid", placeItems: "center" }}>
+        <div className={styles.sectionCard} style={{ textAlign: "center", maxWidth: 420 }}>
+          <h2>Table {qrTable.tableNumber} QR</h2>
+          <p>Download and print this QR for the physical table.</p>
+          {qrImage ? <Image src={qrImage} alt={`QR code for Table ${qrTable.tableNumber}`} width={320} height={320} unoptimized /> : <p>Generating QR…</p>}
+          <div className={styles.btnRow} style={{ justifyContent: "center", marginTop: 16 }}>
+            {qrImage && <a className={`${styles.btnSmall} ${styles.btnPrimary}`} href={qrImage}
+              download={`table-${qrTable.tableNumber}-qr.png`}>Download PNG</a>}
+            <button className={`${styles.btnSmall} ${styles.btnEdit}`} onClick={() => setQrTable(null)}>Close</button>
+          </div>
+        </div>
+      </div>}
 
       {/* Live status */}
       <div className={styles.statsGrid}>
@@ -220,9 +234,8 @@ export default function AdminTablesPage() {
                       >
                         Delete
                       </button>
-                      {t.state === "AVAILABLE" && <button className={`${styles.btnSmall} ${styles.btnPrimary}`} onClick={() => handleCode(t._id)}>Issue Code</button>}
+                      <button className={`${styles.btnSmall} ${styles.btnPrimary}`} onClick={() => handleQr(t)}>View QR</button>
                       {t.state === "CLEANING" && <button className={`${styles.btnSmall} ${styles.btnPrimary}`} onClick={() => handleReady(t._id)}>Mark Ready</button>}
-                      {t.state === "AVAILABLE" && codes[t._id] && <strong>Code: {codes[t._id]}</strong>}
                     </div>
                   </td>
                 </tr>

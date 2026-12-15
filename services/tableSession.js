@@ -25,21 +25,13 @@ async function getTableSessionForClosure(req) {
     return session;
 }
 
-async function startTableSession(res, table, customerName, bookingRequestId) {
-    let session;
-    try {
-        session = await tableSessions.create({
-            tableId: table._id,
-            tableNumber: table.tableNumber,
-            customerName,
-            ttlMs: jwtLib.TABLE_TTL_MS,
-            bookingRequestId
-        });
-    } catch (error) {
-        if (error.code !== 11000 || !bookingRequestId) throw error;
-        session = await tableSessions.findByBookingRequestId(bookingRequestId);
-        if (!session) throw error;
-    }
+async function startTableSession(res, table, customerName) {
+    const session = await tableSessions.create({
+        tableId: table._id,
+        tableNumber: table.tableNumber,
+        customerName,
+        ttlMs: jwtLib.TABLE_TTL_MS
+    });
     jwtLib.setTableCookie(res, jwtLib.signTableToken(session._id));
     return session;
 }

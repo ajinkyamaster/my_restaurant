@@ -1,8 +1,6 @@
-"use client";
-
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import BookingForm from "@/components/BookingForm";
+import ManualBookingForm from "@/components/ManualBookingForm";
 import styles from "./page.module.css";
 
 export default function BookingPage() {
@@ -12,53 +10,18 @@ export default function BookingPage() {
       <div className="page-wrapper">
         <section className={styles.header}>
           <div className="container">
-            <h1 className={styles.title}>
-              Reserve a <span className={styles.gold}>Table</span>
-            </h1>
-            <p className={styles.subtitle}>
-              Select an available table. Staff will approve your request on their dashboard.
-            </p>
+            <h1 className={styles.title}>Dine <span className={styles.gold}>With Us</span></h1>
+            <p className={styles.subtitle}>Table booking is available only when you arrive at the restaurant.</p>
           </div>
         </section>
-
         <section className="section">
           <div className="container">
-            <div className={styles.formWrap}>
+            <div className={`${styles.formWrap} ${styles.manualWrap}`}>
               <div className={styles.formCard}>
-                <BookingForm />
-              </div>
-
-              <div className={styles.info}>
-                <div className={styles.infoCard}>
-                  <h3>How It Works</h3>
-                  <ol className={styles.steps}>
-                    <li>
-                      <span className={styles.stepNum}>1</span>
-                      <div>
-                        <strong>Book a Table</strong>
-                        <p>Choose a table and enter your name. Your booking completes after staff approval.</p>
-                      </div>
-                    </li>
-                    <li>
-                      <span className={styles.stepNum}>2</span>
-                      <div>
-                        <strong>Browse & Order</strong>
-                        <p>
-                          Explore our menu and add items to your cart.
-                        </p>
-                      </div>
-                    </li>
-                    <li>
-                      <span className={styles.stepNum}>3</span>
-                      <div>
-                        <strong>Place & Enjoy</strong>
-                        <p>
-                          Place an order from your table and choose cash or demo online payment.
-                        </p>
-                      </div>
-                    </li>
-                  </ol>
-                </div>
+                <h2>Ready to sit down?</h2>
+                <p>Ask the manager for a free table, then scan the QR code at that table to book it and start your visit.</p>
+                <p>We do not accept advance table bookings.</p>
+                <ManualBookingForm />
               </div>
             </div>
           </div>

@@ -63,17 +63,10 @@ async function main() {
         assert.equal((await admin.request("POST", "/api/admin/login", { username: "admin", password: "AdminPass123" })).status, 200);
         assert.equal((await manager.request("POST", "/api/manager/login", { username: "manager", password: "ManagerPass123" })).status, 200);
 
-        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1 })).status, 400);
-        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1, bookingCode: "000000" })).status, 409);
-        const expiredCode = (await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).body.code;
-        assert.equal((await alice.request("GET", "/api/tables")).body[0].bookingCodeHash, undefined);
-        await db.collection("tables").updateOne({ _id: inserted.insertedIds[0] },
-            { $set: { bookingCodeExpiresAt: new Date(Date.now() - 1000) } });
-        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1, bookingCode: expiredCode })).status, 409);
-        const code1 = (await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).body.code;
-        assert.match(code1, /^\d{6}$/);
-        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1, bookingCode: code1 })).status, 200);
-        assert.equal((await bob.request("POST", "/api/bookTable", { name: "Bob", tableNumber: 1, bookingCode: code1 })).status, 409);
+        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice" })).status, 400);
+        assert.equal((await alice.request("GET", "/api/tables")).status, 404);
+        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1 })).status, 200);
+        assert.equal((await bob.request("POST", "/api/bookTable", { name: "Bob", tableNumber: 1 })).status, 409);
         assert.equal((await admin.request("POST", "/api/admin/tables/update", {
             id: table1, tableNumber: 1, capacity: 4, isVacant: true
         })).status, 409);
@@ -119,8 +112,7 @@ async function main() {
         await db.collection("tables").updateOne({ _id: inserted.insertedIds[0] },
             { $set: { occupiedAt: originalOccupiedAt } });
 
-        const code2 = (await manager.request("POST", `/api/manager/tables/${table2}/booking-code`)).body.code;
-        assert.equal((await bob.request("POST", "/api/bookTable", { name: "Bob", tableNumber: 2, bookingCode: code2 })).status, 200);
+        assert.equal((await bob.request("POST", "/api/bookTable", { name: "Bob", tableNumber: 2 })).status, 200);
         assert.equal((await bob.request("POST", "/api/cart/add", { menuItemId: item, quantity: 1 })).status, 200);
         const originalCreate = ordersModel.createOrder;
         let unblock;
@@ -165,7 +157,7 @@ async function main() {
         assert.equal((await db.collection("tableSessions").findOne({ _id: aliceSession._id })).cleanupPending, false);
         assert.equal((await db.collection("bookings").findOne({ tableSessionId: aliceSession._id })).status, "ENDED");
         assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 1).state, "CLEANING");
-        assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).status, 409);
+        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1 })).status, 409);
         const legacyUnpaid = await db.collection("orders").insertOne({
             tableSessionId: aliceSession._id, tableNumber: 1, grandTotal: 10,
             customer: { name: "Guest" }, payment: { mode: "CASH", status: "PENDING" },
@@ -186,8 +178,7 @@ async function main() {
         assert.deepEqual(learned.find((t) => t.tableNumber === 1).prediction,
             { diningMinutes: 70, cleaningMinutes: 6, sampleCount: 5, basis: "table history" });
         assert.equal(learned.find((t) => t.tableNumber === 2).prediction.basis, "restaurant history");
-        const secondCode = (await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).body.code;
-        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice again", tableNumber: 1, bookingCode: secondCode })).status, 200);
+        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice again", tableNumber: 1 })).status, 200);
         const bookings = (await admin.request("GET", "/api/admin/bookings")).body.bookings.filter((b) => b.tableNumber === 1);
         assert.deepEqual(bookings.map((b) => b.status).sort(), ["Booking Active", "Booking Ended"]);
 
@@ -198,14 +189,13 @@ async function main() {
         assert.equal((await manager.request("GET", "/api/manager/turnover")).status, 500);
         assert.equal((await db.collection("tableSessions").findOne({ _id: secondSession._id })).cleanupPending, true);
         bookingsModel.closeBySessionId = originalCloseBooking;
-        await alice.request("GET", "/api/tables");
+        await manager.request("GET", "/api/manager/turnover");
         assert.equal((await db.collection("tableSessions").findOne({ _id: secondSession._id })).cleanupPending, false);
         assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 1).state, "CLEANING");
         assert.equal((await admin.request("GET", "/api/admin/bookings")).body.bookings
             .find((b) => b.tableSessionId === String(secondSession._id)).status, "Booking Expired");
         assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/ready`)).status, 200);
 
-        const unusedCode = (await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).body.code;
         const originalArchive = bookingsModel.archiveAll;
         let resumeArchive;
         let archiveStarted;
@@ -229,8 +219,7 @@ async function main() {
         await archiveStartedPromise;
         assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).state, "CLOSING");
         assert.equal((await alice.request("POST", "/api/bookTable",
-            { name: "Alice", tableNumber: 1, bookingCode: unusedCode })).status, 409);
-        assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).status, 409);
+            { name: "Alice", tableNumber: 1 })).status, 409);
         assert.equal((await manager.request("POST", "/api/manager/acceptOrder", { orderId: order._id })).status, 409);
         resumeArchive();
         assert.equal((await closing).status, 200);
@@ -242,14 +231,13 @@ async function main() {
         assert.ok(archive.body.orders.every((o) => o.customer.name === "Guest"));
         assert.equal((await admin.request("GET", "/api/admin/archive?limit=1&offset=1")).body.orders.length, 1);
         assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 2).state, "CLEANING");
-        assert.equal((await alice.request("POST", "/api/bookTable",
-            { name: "Alice", tableNumber: 1, bookingCode: unusedCode })).status, 409);
+        assert.equal((await manager.request("GET", "/api/manager/turnover")).body.tables.find((t) => t.tableNumber === 1).state, "AVAILABLE");
         assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).inFlight, 0);
         const originalArchiveOrders = ordersModel.archiveAll;
         ordersModel.archiveAll = async () => { throw new Error("injected archive failure"); };
         assert.equal((await admin.request("POST", "/api/admin/reset")).status, 500);
         assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).closePhase, "ARCHIVING");
-        assert.equal((await manager.request("POST", `/api/manager/tables/${table1}/booking-code`)).status, 409);
+        assert.equal((await alice.request("POST", "/api/bookTable", { name: "Alice", tableNumber: 1 })).status, 409);
         ordersModel.archiveAll = originalArchiveOrders;
         assert.equal(await serviceDay.recoverOffline(), "Finished interrupted day archive");
         assert.equal((await db.collection("serviceControl").findOne({ _id: "service-day" })).state, "OPEN");

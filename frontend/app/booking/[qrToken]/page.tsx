@@ -1,14 +1,14 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import BookingForm from "@/components/BookingForm";
 import styles from "../page.module.css";
 
 export default function QRBookingPage() {
-  const { tableNumber } = useParams<{ tableNumber: string }>();
-  const table = Number(tableNumber);
+  const { qrToken } = useParams<{ qrToken: string }>();
 
   return (
     <>
@@ -17,10 +17,10 @@ export default function QRBookingPage() {
         <section className={styles.header}>
           <div className="container">
             <h1 className={styles.title}>
-              Reserve <span className={styles.gold}>Table {table}</span>
+              Book <span className={styles.gold}>Your Table</span>
             </h1>
             <p className={styles.subtitle}>
-              Enter your name to request Table {table}. Staff will approve it on their dashboard.
+              You scanned this table&apos;s QR code. Enter your name to start your visit.
             </p>
           </div>
         </section>
@@ -29,7 +29,10 @@ export default function QRBookingPage() {
           <div className="container">
             <div className={styles.formWrap}>
               <div className={styles.formCard}>
-                <BookingForm prefilledTable={table} locked />
+                <BookingForm qrToken={qrToken} />
+                <p style={{ marginTop: 20, textAlign: "center" }}>
+                  QR not working? <Link href="/booking">Enter your assigned table number</Link>.
+                </p>
               </div>
 
               <div className={styles.info}>
@@ -40,7 +43,7 @@ export default function QRBookingPage() {
                       <span className={styles.stepNum}>1</span>
                       <div>
                         <strong>Enter Your Name</strong>
-                        <p>Your table is selected via QR code. Wait for staff approval on this page.</p>
+                        <p>Your table is identified by its QR code. Booking starts immediately if it is free.</p>
                       </div>
                     </li>
                     <li>

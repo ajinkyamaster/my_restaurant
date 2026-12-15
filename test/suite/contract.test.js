@@ -19,12 +19,13 @@ test("every API route: status, response and role contract", async (t) => {
         expectStatus(await anonymous.request("POST", "/api/mock-gateway/charge",
             { idempotencyKey: "00000000-0000-0000-0000-000000000000", amount: 100, currency: "INR" }), 401);
         assert.ok(Array.isArray(expectStatus(await anonymous.request("GET", "/api/menu"), 200)));
-        assert.equal(expectStatus(await anonymous.request("GET", "/api/tables"), 200).length, 4);
+        expectStatus(await anonymous.request("GET", "/api/tables"), 404);
         assert.equal(expectStatus(await anonymous.request("GET", "/api/session"), 200).active, false);
         assert.deepEqual(expectStatus(await anonymous.request("GET", "/api/myPayments"), 200).tableOrders, []);
-        assert.equal(expectStatus(await anonymous.request("GET", "/api/booking-requests/current"), 200).status, "NONE");
-        expectStatus(await anonymous.request("POST", "/api/booking-requests/complete", {}), 401);
-        expectStatus(await anonymous.request("POST", "/api/booking-requests", { name: "Guest" }), 400);
+        expectStatus(await anonymous.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`, {}), 400);
+        expectStatus(await anonymous.request("GET", "/api/qr-tables/invalid"), 400);
+        expectStatus(await anonymous.request("GET", "/api/booking-requests/current"), 404);
+        expectStatus(await anonymous.request("POST", "/api/booking-requests", { name: "Guest" }), 404);
         for (const [method, url, body] of [
             ["GET", "/api/cart"], ["POST", "/api/cart/add", {}],
             ["POST", "/api/cart/remove", {}], ["POST", "/api/cart/update", {}],
@@ -56,7 +57,7 @@ test("every API route: status, response and role contract", async (t) => {
             ["GET", "/tables"], ["POST", "/tables"],
             ["POST", "/tables/update"], ["POST", "/tables/delete"],
             ["GET", "/bookings"], ["GET", "/turnover"], ["GET", "/archive"],
-            ["POST", `/tables/${id1}/booking-code`], ["POST", `/tables/${id1}/ready`],
+            ["POST", `/tables/${id1}/ready`],
             ["GET", "/managers"], ["POST", "/managers/create"],
             ["POST", "/managers/vacate"], ["POST", "/admins/create"],
             ["POST", "/reset"]
@@ -67,10 +68,6 @@ test("every API route: status, response and role contract", async (t) => {
             ["POST", `/orders/${id1}/confirm-cash`],
             ["POST", `/orders/${id1}/void-cash`],
             ["GET", "/turnover"],
-            ["GET", "/booking-requests"],
-            ["POST", `/booking-requests/${id1}/approve`],
-            ["POST", `/booking-requests/${id1}/reject`],
-            ["POST", `/tables/${id1}/booking-code`],
             ["POST", `/tables/${id1}/ready`]
         ];
         for (const [method, suffix] of adminRoutes) {
@@ -101,8 +98,13 @@ test("every API route: status, response and role contract", async (t) => {
         expectStatus(await admin.request("POST", "/api/admin/tables", { tableNumber: 5, capacity: 2 }), 409);
         const added = expectStatus(await admin.request("GET", "/api/admin/tables"), 200)
             .tables.find((table) => table.tableNumber === 5);
+        assert.match(added.qrToken, /^[A-Za-z0-9_-]{43}$/);
         expectStatus(await admin.request("POST", "/api/admin/tables/update",
             { id: added._id, tableNumber: 6, capacity: 3 }), 200);
+        const renamed = expectStatus(await admin.request("GET", "/api/admin/tables"), 200)
+            .tables.find((table) => table.tableNumber === 6);
+        assert.notEqual(renamed.qrToken, added.qrToken);
+        expectStatus(await anonymous.request("GET", `/api/qr-tables/${added.qrToken}`), 404);
         expectStatus(await admin.request("POST", "/api/admin/tables/delete", { id: added._id }), 200);
         expectStatus(await admin.request("POST", "/api/admin/tables/delete", { id: added._id }), 409);
         expectStatus(await admin.request("POST", "/api/admin/managers/create",
@@ -120,14 +122,11 @@ test("every API route: status, response and role contract", async (t) => {
     });
 
     await t.test("booking, cart, checkout, order stages and cash settlement", async () => {
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${id1}/booking-code`, {}), 200).code;
-        expectStatus(await guest.request("POST", "/api/bookTable",
-            { name: "Alice", tableNumber: 1, bookingCode: "000000" }), 409);
-        expectStatus(await guest.request("POST", "/api/bookTable",
-            { name: "Alice", tableNumber: 1, bookingCode: code }), 200);
+        assert.equal(expectStatus(await guest.request("GET", `/api/qr-tables/${app.qrTokens[0]}`), 200).tableNumber, 1);
+        expectStatus(await guest.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`,
+            { name: "Alice" }), 200);
         expectStatus(await guest2.request("POST", "/api/bookTable",
-            { name: "Bob", tableNumber: 1, bookingCode: code }), 409);
+            { name: "Bob", tableNumber: 1 }), 409);
         assert.equal(expectStatus(await guest.request("GET", "/api/session"), 200).customerName, "Alice");
         assert.equal(expectStatus(await admin.request("GET", "/api/admin/bookings"), 200)
             .bookings[0].status, "Booking Active");
@@ -180,10 +179,8 @@ test("every API route: status, response and role contract", async (t) => {
 
     await t.test("mock online checkout captures once and cannot be cash-confirmed", async () => {
         const thirdId = String(app.tableIds[2]);
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${thirdId}/booking-code`, {}), 200).code;
-        expectStatus(await guest.request("POST", "/api/bookTable",
-            { name: "Online guest", tableNumber: 3, bookingCode: code }), 200);
+        expectStatus(await guest.request("POST", `/api/qr-tables/${app.qrTokens[2]}/book`,
+            { name: "Online guest" }), 200);
         expectStatus(await guest.request("POST", "/api/cart/add",
             { menuItemId: itemId, quantity: 1 }), 200);
         expectStatus(await guest.request("POST", "/api/checkout", { mode: "CARD" }), 400);
@@ -211,33 +208,18 @@ test("every API route: status, response and role contract", async (t) => {
         expectStatus(await manager.request("POST", `/api/manager/tables/${thirdId}/ready`, {}), 200);
     });
 
-    await t.test("staff approval books the waiting guest without sharing a code", async () => {
+    await t.test("QR booking claims a free table immediately", async () => {
         const diner = await app.client().init();
         const rival = await app.client().init();
-        const request = expectStatus(await diner.request("POST", "/api/booking-requests",
-            { name: "Waiting guest", tableNumber: 4 }), 201);
-        assert.equal(request.status, "PENDING");
-        assert.ok(diner.cookie("br"));
-        assert.equal(expectStatus(await diner.request("GET", "/api/booking-requests/current"), 200).status, "PENDING");
-        const rivalRequest = expectStatus(await rival.request("POST", "/api/booking-requests",
-            { name: "Rival guest", tableNumber: 4 }), 201);
-        assert.equal(expectStatus(await manager.request("GET", "/api/manager/booking-requests"), 200)
-            .requests.length, 2);
-        expectStatus(await manager.request("POST", `/api/manager/booking-requests/${request.requestId}/approve`, {}), 200);
-        expectStatus(await manager.request("POST", `/api/manager/booking-requests/${rivalRequest.requestId}/approve`, {}), 409);
-        assert.equal(expectStatus(await diner.request("GET", "/api/booking-requests/current"), 200).status, "APPROVED");
-        assert.equal(expectStatus(await anonymous.request("POST", "/api/booking-requests/complete", {}), 401).error,
-            "No booking request on this browser");
-        const completed = expectStatus(await diner.request("POST", "/api/booking-requests/complete", {}), 200);
+        const completed = expectStatus(await diner.request("POST", `/api/qr-tables/${app.qrTokens[3]}/book`,
+            { name: "At table" }), 200);
         assert.equal(completed.booking.tableNumber, 4);
         assert.ok(diner.cookie("ts"));
         assert.equal(expectStatus(await diner.request("GET", "/api/session"), 200).active, true);
-        expectStatus(await diner.request("POST", "/api/booking-requests/complete", {}), 200);
+        expectStatus(await rival.request("POST", `/api/qr-tables/${app.qrTokens[3]}/book`,
+            { name: "Rival" }), 409);
         assert.equal(await app.db.collection("tableSessions").countDocuments({ tableNumber: 4 }), 1);
         assert.equal(await app.db.collection("bookings").countDocuments({ tableNumber: 4 }), 1);
-        expectStatus(await manager.request("POST", `/api/manager/booking-requests/${rivalRequest.requestId}/reject`, {}), 200);
-        assert.equal(expectStatus(await rival.request("GET", "/api/booking-requests/current"), 200).status, "REJECTED");
-        expectStatus(await rival.request("POST", "/api/booking-requests/cancel", {}), 200);
         expectStatus(await diner.request("POST", "/api/endSession", {}), 200);
         expectStatus(await manager.request("POST", `/api/manager/tables/${app.tableIds[3]}/ready`, {}), 200);
     });
@@ -245,10 +227,8 @@ test("every API route: status, response and role contract", async (t) => {
     await t.test("admin table actions, archive, reset and logout", async () => {
         assert.equal(expectStatus(await admin.request("GET", "/api/admin/turnover"), 200)
             .summary.available, 4);
-        const code = expectStatus(await admin.request("POST",
-            `/api/admin/tables/${id2}/booking-code`, {}), 200).code;
         expectStatus(await guest2.request("POST", "/api/bookTable",
-            { name: "Bob", tableNumber: 2, bookingCode: code }), 200);
+            { name: "Bob", tableNumber: 2 }), 200);
         expectStatus(await guest2.request("POST", "/api/endSession", {}), 200);
         expectStatus(await admin.request("POST", `/api/admin/tables/${id2}/ready`, {}), 200);
         expectStatus(await admin.request("POST", "/api/admin/reset", {}), 200);

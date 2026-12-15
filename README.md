@@ -12,9 +12,11 @@ Built with a **Next.js** frontend and **Express.js** API backend, deployed as tw
 
 ## Overview
 
-Digitizes the dine-in workflow with staff-approved booking requests, table sessions, order stages, and predicted table readiness. No advance reservations are offered.
+Digitizes the on-site dine-in workflow with table QR codes, immediate table sessions, order stages, and predicted table readiness. No advance reservations are offered.
 
 **Three role-based panels:** Customer · Manager · Admin
+
+Customer pages are designed for phones at the table; manager and admin dashboards are designed primarily for desktop use.
 
 ---
 
@@ -47,11 +49,10 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 ## Customer Panel
 
 ### Table Booking
-- **QR-Based:** The QR page pre-fills the table number. The guest enters a name and requests the table. The manager sees the request in the dashboard, confirms the guest is physically at that table, and approves it. The waiting booking page completes the booking automatically and receives the customer table session.
-- **Manual Entry:** A guest can select a vacant table and use the same approval flow. Requests expire after five minutes; approval gives the guest five more minutes to complete the booking. The manager dashboard checks for new requests every five seconds, and the guest page checks its status every two seconds.
-- **Staff code fallback:** Staff can still issue a six-digit code. The guest selects **Have a staff code?** on the booking page and enters it. Codes expire after five minutes and are consumed by the first successful booking.
+- **QR scan:** After the manager directs a guest to a free table, the guest scans that table's QR, enters a name, and books it immediately. The backend atomically claims the vacant table and issues a table-session JWT. Admins can download and print each table's QR from the table dashboard.
+- **Manual fallback:** If the QR does not work, the guest enters the assigned table number and name at `/booking`. This uses the same immediate atomic claim. There is no booking request queue, staff approval, or booking code.
 
-The request is bound to an opaque, httpOnly browser cookie. Only that browser can complete its approved request. Approval alone does not occupy the table: completion atomically claims an available table, creates one session and booking, and sets its JWT cookie. A retry recovers that same session. If the guest leaves before completion, the approval expires; interrupted claims are reconciled and the table is released. A static QR or a typed table number does not prove physical presence, so staff should verify the guest before approving.
+Each table has an unguessable QR token that is visible to admins and on the printed QR. The public all-table list is disabled; a scanned QR returns only its own table status. Print QR images from the deployed admin site so they point to the live customer site. Older printed `/booking/<table number>` links still work with immediate booking; replace them with new QRs when practical. Reprint a table's QR when renumbering it; renumbering invalidates its token QR, and an old numeric QR could point to a different table if the number is reused. The manual fallback allows anyone who knows a table number to attempt an immediate claim, and a printed QR can be shared. The app cannot technically prove physical presence; staff should direct guests to tables and monitor occupancy. Neither path accepts a date or future reservation.
 
 ### Ordering Flow
 1. Book a table → session created (links customer, table, cart)
@@ -76,25 +77,25 @@ The request is bound to an opaque, httpOnly browser cookie. Only that browser ca
 
 - Secure login with JWT access and rotating refresh cookies
 - View orders and advance them through `PLACED → ACCEPTED → PREPARING → READY → SERVED`.
-- View the turnover board with predicted ready times, overdue alerts, and the estimate's data source. The board refreshes every 30 seconds.
-- Approve or decline booking requests, issue short-lived fallback codes, and mark cleaned tables ready.
+- View the turnover board with predicted ready times, overdue alerts, and the estimate's data source. The desktop board refreshes every five seconds.
+- Direct guests to vacant tables, monitor occupancy and orders, and mark cleaned tables ready.
 - Confirm cash collection or void unpaid cash orders with a reason. Each action records the manager and timestamp and can succeed only once.
 
 ---
 
 ## Admin Panel
 
-- Dashboard with live stats (available, occupied, cleaning, orders, bookings, collected cash, demo online payments, cash pending, legacy simulated sales)
-- CRUD: menu items & available tables; occupied/cleaning tables cannot be edited or deleted.
+- Dashboard with stats refreshed every 15 seconds (available, occupied, cleaning, orders, bookings, collected cash, demo online payments, cash pending, legacy simulated sales)
+- CRUD: menu items & available tables; occupied/cleaning tables cannot be edited or deleted. Download printable QR images for each table.
 - View bookings with active, ended, or expired status
 - Manage managers & admins (create, vacate)
-- **Close Service Day:** waits for in-progress operations, rejects unresolved payments, archives bookings and orders without deleting history, closes open sessions, invalidates unused booking codes, and moves occupied tables to cleaning. Archived records are available from `GET /api/admin/archive?limit=50&offset=0` (both collections are paged independently).
+- **Close Service Day:** waits for in-progress operations, rejects unresolved payments, archives bookings and orders without deleting history, closes open sessions, and moves occupied tables to cleaning. Archived records are available from `GET /api/admin/archive?limit=50&offset=0` (both collections are paged independently).
 
 ---
 
 ## Smart Table Turnover
 
-**State machine:** `AVAILABLE → OCCUPIED → CLEANING → AVAILABLE`. Booking requires an available table and either manager approval of a browser-bound request or a staff-issued fallback code. Ending a session or its three-hour expiry moves the table to cleaning. Only the manager/admin `ready` endpoint returns it to available; time estimates never bypass the cleaning check.
+**State machine:** `AVAILABLE → OCCUPIED → CLEANING → AVAILABLE`. A QR scan or manual table-number entry claims an available table immediately. Ending a session or its three-hour expiry moves the table to cleaning. Only the manager/admin `ready` endpoint returns it to available; time estimates never bypass the cleaning check.
 
 **Prediction method:** `GET /api/manager/turnover` (also available to admins) reads completed visits from the past 90 days, up to 1,000 samples. With three or more visits at a table it uses that table's median dining and cleaning times. Otherwise, with five or more restaurant visits it uses restaurant medians. Otherwise it uses 75 dining minutes and eight cleaning minutes. Samples are bounded to 15–240 dining minutes and 2–30 cleaning minutes before taking medians. The latest order stage can push an occupied table's estimate later; the predicted ready time includes cleaning. The response includes `prediction.basis`, sample count, `minutesUntilReady`, and an overdue alert after ten minutes. These are estimates for staff, not automatic release times.
 
@@ -103,24 +104,18 @@ The request is bound to an opaque, httpOnly browser cookie. Only that browser ca
 | Method | Route | Role | Purpose |
 |---|---|---|---|
 | `GET` | `/api/manager/turnover` or `/api/admin/turnover` | Staff | Table states, predictions, alerts |
-| `POST` | `/api/manager/tables/:id/booking-code` or admin equivalent | Staff | Issue one five-minute code |
 | `POST` | `/api/manager/tables/:id/ready` or admin equivalent | Staff | Confirm cleaning and record a turnover sample |
 | `POST` | `/api/manager/orders/:id/status` | Manager | Advance `PREPARING`, `READY`, or `SERVED` in order |
 | `POST` | `/api/manager/orders/:id/confirm-cash` | Manager | Confirm cash received, atomically and once |
 | `POST` | `/api/manager/orders/:id/void-cash` | Manager | Void unpaid cash with `reason` (3–200 characters) |
 | `POST` | `/api/checkout` | Customer | Place an order with `{ "mode": "CASH" }` or `{ "mode": "ONLINE" }` (cash is the default) |
 | `POST` | `/api/mock-gateway/charge` | Internal server call | Delayed fake gateway response; requires the in-process service key |
-| `POST` | `/api/bookTable` | Customer | Send `name`, `tableNumber`, `bookingCode` |
-| `POST` | `/api/booking-requests` | Guest | Send `name`, `tableNumber`; create a browser-bound request |
-| `GET` | `/api/booking-requests/current` | Guest | Poll the status of this browser's request |
-| `POST` | `/api/booking-requests/complete` | Guest | Complete an approved request and receive the table JWT |
-| `POST` | `/api/booking-requests/cancel` | Guest | Cancel this browser's pending request |
-| `GET` | `/api/manager/booking-requests` | Manager | List pending requests |
-| `POST` | `/api/manager/booking-requests/:id/approve` | Manager | Approve a verified guest's request |
-| `POST` | `/api/manager/booking-requests/:id/reject` | Manager | Decline a request |
+| `GET` | `/api/qr-tables/:token` | Guest with QR | Read the scanned table's status |
+| `POST` | `/api/qr-tables/:token/book` | Guest with QR | Send `name` and claim the scanned table |
+| `POST` | `/api/bookTable` | Guest at table | Send `name`, `tableNumber` if QR fails |
 | `POST` | `/api/endSession` | Customer | End the session and start cleaning |
 
-The fallback code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before approving a request or sharing a fallback code.
+Both booking routes use a conditional MongoDB update to allow one winner when guests race for the same table. An active table session prevents the same browser from booking another table. Failed booking writes release the claim for retry.
 
 The API reconciles expired sessions and interrupted cleanup on startup, every minute, and before table reads or bookings. A cleanup failure leaves a persistent marker; the customer's end request can retry it, and the reconciler retries it automatically. An expired or orphaned occupied table is sent to cleaning after payment is settled. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
 
@@ -169,7 +164,7 @@ cd frontend
 npm install
 npm run dev          # Starts Next.js on :3000
 
-# Complete backend suite (smoke, all API routes, booking approval, failures, demo stress, security, turnover)
+# Complete backend suite (smoke, all API routes, QR booking, failures, demo stress, security, turnover)
 npm test
 
 # Run one category while developing

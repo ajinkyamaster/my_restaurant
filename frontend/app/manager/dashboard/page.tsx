@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { fetchManagerSession, fetchManagerOrders, acceptOrder, advanceOrder, confirmCash, voidCash, fetchTurnover, issueTableCode, markTableReady, managerLogout, fetchManagerBookingRequests, approveBookingRequest, rejectBookingRequest } from "@/utils/managerApi";
+import { fetchManagerSession, fetchManagerOrders, acceptOrder, advanceOrder, confirmCash, voidCash, fetchTurnover, markTableReady, managerLogout } from "@/utils/managerApi";
 import styles from "./page.module.css";
 
 interface OrderItem {
@@ -33,14 +33,10 @@ interface TurnoverTable {
   prediction: { diningMinutes: number; cleaningMinutes: number; sampleCount: number; basis: string };
 }
 
-interface BookingRequest { _id: string; name: string; tableNumber: number; createdAt: string; expiresAt: string; }
-
 export default function ManagerDashboardPage() {
   const router = useRouter();
   const [orders, setOrders] = useState<Order[]>([]);
   const [turnover, setTurnover] = useState<TurnoverTable[]>([]);
-  const [bookingRequests, setBookingRequests] = useState<BookingRequest[]>([]);
-  const [codes, setCodes] = useState<Record<string, string>>( {} );
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
@@ -55,11 +51,10 @@ export default function ManagerDashboardPage() {
   }, [router]);
 
   const load = useCallback(() => {
-    Promise.all([fetchManagerOrders(), fetchTurnover(), fetchManagerBookingRequests()])
-      .then(([data, tableData, requestData]) => {
+    Promise.all([fetchManagerOrders(), fetchTurnover()])
+      .then(([data, tableData]) => {
         setOrders(data.orders || []);
         setTurnover(tableData.tables || []);
-        setBookingRequests(requestData.requests || []);
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -78,12 +73,8 @@ export default function ManagerDashboardPage() {
           setTurnover(tableData.tables || []);
         })
         .catch(() => {});
-    }, 30000);
-    const requestTimer = setInterval(() => {
-      fetchManagerBookingRequests().then((data) => setBookingRequests(data.requests || []))
-        .catch(() => {});
     }, 5000);
-    return () => { clearInterval(mainTimer); clearInterval(requestTimer); };
+    return () => clearInterval(mainTimer);
   }, [checking]);
 
   const handleAccept = async (orderId: string) => {
@@ -111,29 +102,6 @@ export default function ManagerDashboardPage() {
     if (reason === null) return;
     try { await voidCash(orderId, reason); load(); }
     catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to void cash payment"); }
-  };
-
-  const handleCode = async (id: string) => {
-    try {
-      const result = await issueTableCode(id);
-      setCodes((current) => ({ ...current, [id]: result.code }));
-      setTimeout(() => setCodes((current) => {
-        if (current[id] !== result.code) return current;
-        const next = { ...current }; delete next[id]; return next;
-      }), 5 * 60 * 1000);
-    } catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed to issue code"); }
-  };
-
-  const handleBookingDecision = async (id: string, decision: "approve" | "reject") => {
-    try {
-      if (decision === "approve") await approveBookingRequest(id);
-      else await rejectBookingRequest(id);
-      setError("");
-      load();
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Could not update booking request");
-      load();
-    }
   };
 
   const handleReady = async (id: string) => {
@@ -180,25 +148,6 @@ export default function ManagerDashboardPage() {
       <main className={styles.main}>
         {error && <div className={styles.errorMsg}>{error}</div>}
 
-        <section className={styles.requestSection}>
-          <h2>Table Booking Requests</h2>
-          <p>Confirm the guest is at the table, then approve. Their booking page will finish automatically.</p>
-          {bookingRequests.length === 0 ? <p>No guests are waiting for approval.</p> : (
-            <div className={styles.requestGrid}>
-              {bookingRequests.map((request) => (
-                <div key={request._id} className={styles.requestCard}>
-                  <strong>{request.name} · Table {request.tableNumber}</strong>
-                  <small>Requested {new Date(request.createdAt).toLocaleTimeString()} · Expires {new Date(request.expiresAt).toLocaleTimeString()}</small>
-                  <div className={styles.requestActions}>
-                    <button onClick={() => handleBookingDecision(request._id, "approve")}>Approve</button>
-                    <button onClick={() => handleBookingDecision(request._id, "reject")}>Decline</button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
         <section className={styles.turnoverSection}>
           <h2>Smart Table Turnover</h2>
           <p>Ready times use recent dining and cleaning history. Staff confirms each table after cleaning.</p>
@@ -212,8 +161,6 @@ export default function ManagerDashboardPage() {
                 {table.state === "AVAILABLE" ? (
                   <>
                     <p>Ready for a guest</p>
-                    <button onClick={() => handleCode(table.id)} className={styles.acceptBtn}>Issue manual code (fallback)</button>
-                    {codes[table.id] && <p className={styles.tableCode}>Code: {codes[table.id]}</p>}
                   </>
                 ) : (
                   <>

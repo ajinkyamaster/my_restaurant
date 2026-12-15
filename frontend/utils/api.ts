@@ -35,11 +35,8 @@ export const fetchMyPayments = () => get("/myPayments");
 export const processCheckout = (mode: "CASH" | "ONLINE" = "CASH") => post("/checkout", { mode });
 
 // Tables & Booking
-export const fetchTables = () => get("/tables");
-export const bookTable = (name: string, tableNumber: number, bookingCode: string) =>
-  post("/bookTable", { name, tableNumber, bookingCode });
-export const requestTableBooking = (name: string, tableNumber: number) =>
-  post("/booking-requests", { name, tableNumber });
-export const fetchBookingRequest = () => get("/booking-requests/current");
-export const completeTableBooking = () => post("/booking-requests/complete");
-export const cancelTableBooking = () => post("/booking-requests/cancel");
+export const fetchQrTable = (token: string) => get(`/qr-tables/${encodeURIComponent(token)}`);
+export const bookQrTable = (token: string, name: string) =>
+  post(`/qr-tables/${encodeURIComponent(token)}/book`, { name });
+export const bookTable = (name: string, tableNumber: number) =>
+  post("/bookTable", { name, tableNumber });

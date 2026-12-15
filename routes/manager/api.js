@@ -4,8 +4,6 @@ const router = express.Router();
 const managerModel = require("../../models/manager");
 const ordersModel = require("../../models/orders");
 const lifecycle = require("../../services/tableLifecycle");
-const bookingRequests = require("../../models/bookingRequests");
-const tablesModel = require("../../models/tables");
 const { resolveUser, requireRole } = require("../../middleware/auth");
 const { startStaffSession, endStaffSession } = require("../../auth/staffAuth");
 const validate = require("../../utils/validate");
@@ -94,43 +92,6 @@ router.post("/orders/:id/void-cash", withServiceOperation(async (req, res) => {
 }));
 
 router.get("/turnover", async (req, res) => res.json(await lifecycle.getTurnoverDashboard()));
-
-router.get("/booking-requests", async (req, res) => {
-    res.json({ requests: await bookingRequests.listPending() });
-});
-
-router.post("/booking-requests/:id/approve", withServiceOperation(async (req, res) => {
-    const id = validate.objectId(req.params.id);
-    const request = await bookingRequests.findById(id);
-    if (!request || request.status !== "PENDING" || request.expiresAt <= new Date()) {
-        throw new ConflictError("Booking request is no longer pending");
-    }
-    const table = await tablesModel.getTableByNumber(request.tableNumber);
-    if (!table || table.state !== tablesModel.STATES.AVAILABLE || !table.isVacant) {
-        throw new ConflictError("Table is no longer available");
-    }
-    let approved;
-    try {
-        approved = await bookingRequests.approve(id, req.user);
-    } catch (error) {
-        if (error.code === 11000) throw new ConflictError("Another booking request already holds this table");
-        throw error;
-    }
-    if (!approved) throw new ConflictError("Booking request is no longer pending");
-    res.json({ success: true, request: approved });
-}));
-
-router.post("/booking-requests/:id/reject", withServiceOperation(async (req, res) => {
-    const id = validate.objectId(req.params.id);
-    const result = await bookingRequests.reject(id, req.user);
-    if (result.matchedCount !== 1) throw new ConflictError("Booking request is no longer pending");
-    res.json({ success: true });
-}));
-
-router.post("/tables/:id/booking-code", withServiceOperation(async (req, res) => {
-    const id = validate.objectId(req.params.id);
-    res.json(await lifecycle.issueBookingCode(id));
-}));
 
 router.post("/tables/:id/ready", withServiceOperation(async (req, res) => {
     const id = validate.objectId(req.params.id);

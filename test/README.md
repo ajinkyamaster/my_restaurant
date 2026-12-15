@@ -5,8 +5,8 @@ Run `npm test` from the repository root. The runner executes seven suites in ord
 | Command | Purpose |
 |---|---|
 | `npm run test:smoke` | Health, login, booking, cart, checkout, cash collection, session end, cleaning, day close, real process startup and shutdown |
-| `npm run test:api` | Contract and expected status codes for all 57 registered API routes; anonymous and wrong-role checks for every protected staff route; mock online capture and retry |
-| `node --test test/suite/bookingApproval.test.js` | Browser-bound requests, staff approval, competing guests, concurrent completion retries, rejection, expiry, abandoned claim recovery, and day close |
+| `npm run test:api` | Contract and expected status codes for all 49 registered API routes; anonymous and wrong-role checks for every protected staff route; mock online capture and retry |
+| `node --test test/suite/qrBooking.test.js` | QR and manual booking, competing scans, session isolation, failed booking recovery, and day close |
 | `npm run test:failure` | Malformed input, CSRF, foreign origin, oversized body, missing routes, unhealthy database ping, rejected promises, sanitized 500 responses, released operation counters, checkout retry, mock gateway outage recovery |
 | `npm run test:stress` | Bounded demo load: 12 competing bookings, 12 cart writes, 12 checkouts and 60 concurrent reads |
 | `npm run test:security` | Existing attack regression suite: JWT forgery and replay, CSRF, injection, IDOR, price tampering, rate limits and security headers |

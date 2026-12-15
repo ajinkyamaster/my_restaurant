@@ -54,5 +54,4 @@ export const createAdmin = (username: string, password: string) =>
 // Reset
 export const endOfDayReset = () => post("/reset");
 export const fetchAdminTurnover = () => get("/turnover");
-export const issueAdminTableCode = (id: string) => post(`/tables/${id}/booking-code`);
 export const markAdminTableReady = (id: string) => post(`/tables/${id}/ready`);

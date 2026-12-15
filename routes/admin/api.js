@@ -221,11 +221,6 @@ router.get("/archive", async (req, res) => {
   res.json({ orders, bookings, limit, offset });
 });
 
-router.post("/tables/:id/booking-code", dayGate.withServiceOperation(async (req, res) => {
-  const id = validate.objectId(req.params.id);
-  res.json(await lifecycle.issueBookingCode(id));
-}));
-
 router.post("/tables/:id/ready", dayGate.withServiceOperation(async (req, res) => {
   const id = validate.objectId(req.params.id);
   res.json(await lifecycle.markTableReady(id));

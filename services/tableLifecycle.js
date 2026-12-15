@@ -1,6 +1,4 @@
-const crypto = require("crypto");
 const { getDb } = require("../data/database");
-const jwtLib = require("../auth/jwt");
 const tables = require("../models/tables");
 const sessions = require("../models/tableSessions");
 const bookings = require("../models/bookings");
@@ -10,24 +8,7 @@ const dayGate = require("./dayGate");
 const { settleOnlineOrder } = require("./mockPaymentGateway");
 const { ConflictError, NotFoundError } = require("../utils/errors");
 
-const CODE_TTL_MS = 5 * 60 * 1000;
 const STALE_CHECKOUT_MS = 2 * 60 * 1000;
-
-function hashBookingCode(code, tableId) {
-    return crypto.createHmac("sha256", jwtLib.getSecret())
-        .update(`${tableId}:${code}`).digest("hex");
-}
-
-async function issueBookingCode(tableId) {
-    const table = await tables.getTableById(tableId);
-    if (!table) throw new NotFoundError("Table not found");
-    if (table.state !== tables.STATES.AVAILABLE) throw new ConflictError("Table is not available");
-    const code = String(crypto.randomInt(100000, 1000000));
-    const expiresAt = new Date(Date.now() + CODE_TTL_MS);
-    const result = await tables.issueBookingCode(tableId, hashBookingCode(code, tableId), expiresAt);
-    if (result.matchedCount !== 1) throw new ConflictError("Table is no longer available");
-    return { tableNumber: table.tableNumber, code, expiresAt };
-}
 
 async function finishSession(session, reason) {
     if (await orders.countPendingForSession(session._id)) {
@@ -241,6 +222,6 @@ async function getTurnoverDashboard() {
 }
 
 module.exports = {
-    hashBookingCode, issueBookingCode, finishSession, reconcileExpiredSessions,
+    finishSession, reconcileExpiredSessions,
     markTableReady, getTurnoverDashboard
 };

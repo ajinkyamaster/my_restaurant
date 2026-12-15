@@ -12,7 +12,7 @@ const COLLECTION = "tableSessions";
  *  - an end-of-day reset can invalidate every open table at once;
  *  - checkout can be claimed atomically.
  */
-const create = async ({ tableId, tableNumber, customerName, ttlMs, bookingRequestId }) => {
+const create = async ({ tableId, tableNumber, customerName, ttlMs }) => {
     const db = getDb();
     const now = new Date();
     const doc = {
@@ -27,7 +27,6 @@ const create = async ({ tableId, tableNumber, customerName, ttlMs, bookingReques
         updatedAt: now,
         expiresAt: new Date(now.getTime() + ttlMs)
     };
-    if (bookingRequestId) doc.bookingRequestId = new ObjectId(bookingRequestId);
     const result = await db.collection(COLLECTION).insertOne(doc);
     return { ...doc, _id: result.insertedId };
 };

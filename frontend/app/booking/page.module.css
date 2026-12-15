@@ -28,6 +28,10 @@
   margin: 0 auto;
   align-items: start;
 }
+.manualWrap {
+  grid-template-columns: 1fr;
+  max-width: 480px;
+}
 
 /* ── Form Card ─────────────────────────────────────────── */
 .formCard {
@@ -104,4 +108,7 @@
   .formWrap {
     grid-template-columns: 1fr;
   }
+}
+@media (max-width: 480px) {
+  .formCard, .infoCard { padding: var(--space-lg); }
 }

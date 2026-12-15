@@ -123,8 +123,8 @@ const managerApiRoutes = require("./routes/manager/api");
 app.use("/api/admin/login", loginLimiter);
 app.use("/api/manager/login", loginLimiter);
 app.use("/api/auth/refresh", refreshLimiter);
-app.use("/api/bookTable", bookingLimiter);
-app.post("/api/booking-requests", bookingLimiter);
+app.post("/api/qr-tables/:token/book", bookingLimiter);
+app.post("/api/bookTable", bookingLimiter);
 app.use("/api", apiLimiter);
 
 app.use("/api/auth", authApiRoutes);
@@ -158,7 +158,8 @@ app.use((err, req, res, next) => {
               : 500;
 
     if (status >= 500) {
-        console.error(`[api] ${req.method} ${req.originalUrl} failed:`, err && err.message);
+        const route = req.route?.path ? `${req.baseUrl}${req.route.path}` : "<unmatched>";
+        console.error(`[api] ${req.method} ${route} failed:`, err && err.message);
         return res.status(err instanceof AppError && status === 503 ? 503 : 500)
             .json({ error: status === 503 ? "Payment service temporarily unavailable" : "Internal server error" });
     }

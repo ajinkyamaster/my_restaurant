@@ -12,9 +12,9 @@ const {
     apiCheckout
 } = require("../../controllers/customer/cartController");
 const { apiGetOrders } = require("../../controllers/customer/ordersController");
-const { apiGetTables, apiBookTable } = require("../../controllers/customer/tablesController");
+const { apiBookTable } = require("../../controllers/customer/tablesController");
 const { apiEndSession } = require("../../controllers/customer/sessionController");
-const bookingRequests = require("../../controllers/customer/bookingRequestController");
+const qrBooking = require("../../controllers/customer/qrBookingController");
 const { withServiceOperation } = require("../../services/dayGate");
 
 // ─── Menu ────────────────────────────────────────────────
@@ -38,12 +38,9 @@ router.get("/myPayments", apiGetMyPayments);
 router.post("/checkout", withServiceOperation(apiCheckout));
 
 // ─── Tables / Booking ────────────────────────────────────
-router.get("/tables", apiGetTables);
 router.post("/bookTable", withServiceOperation(apiBookTable));
-router.get("/booking-requests/current", bookingRequests.getCurrent);
-router.post("/booking-requests", withServiceOperation(bookingRequests.submit));
-router.post("/booking-requests/complete", withServiceOperation(bookingRequests.complete));
-router.post("/booking-requests/cancel", withServiceOperation(bookingRequests.cancel));
+router.get("/qr-tables/:token", qrBooking.getQrTable);
+router.post("/qr-tables/:token/book", withServiceOperation(qrBooking.bookQrTable));
 
 // ─── End Session ─────────────────────────────────────────
 router.post("/endSession", withServiceOperation(apiEndSession));

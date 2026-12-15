@@ -16,6 +16,7 @@ process.env.FRONTEND_URL = "http://localhost:3000";
 process.env.DB_NAME = "my_restro_security_test";
 
 const bcrypt = require("bcryptjs");
+const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const { MongoMemoryServer } = require("mongodb-memory-server");
 
@@ -131,6 +132,7 @@ async function main() {
     [1, 2, 3, 4, 5, 6].map((tableNumber) => ({
       tableNumber,
       capacity: 4,
+      qrToken: crypto.randomBytes(32).toString("base64url"),
       state: "AVAILABLE",
       isVacant: true,
       createdAt: new Date()
@@ -342,20 +344,12 @@ async function main() {
     firstConcurrentResult.status === 200 && racingReplay.status === 401 && accessAfterReplay.status === 401,
     `refresh ${firstConcurrentResult.status}, replay ${racingReplay.status}, access ${accessAfterReplay.status}`);
 
-  async function codeFor(tableNumber) {
-    const table = await dbi.collection("tables").findOne({ tableNumber });
-    const issued = await managerClient.req("POST", `/api/manager/tables/${table._id}/booking-code`,
-      { csrf: true });
-    if (issued.status !== 200) throw new Error(`Could not issue code for table ${tableNumber}: ${issued.status}`);
-    return issued.json.code;
-  }
-
   // ─── 6. Server-side pricing ─────────────────────────────
   section("Server-side pricing");
   const customer = new Client(base);
   await customer.csrf();
   const book = await customer.req("POST", "/api/bookTable", {
-    body: { name: "Alice", tableNumber: 1, bookingCode: await codeFor(1) },
+    body: { name: "Alice", tableNumber: 1 },
     csrf: true
   });
   check("table booking works", book.status === 200, `status ${book.status}`);
@@ -393,7 +387,7 @@ async function main() {
   const intruder = new Client(base);
   await intruder.csrf();
   const intruderBook = await intruder.req("POST", "/api/bookTable", {
-    body: { name: "Bob", tableNumber: 2, bookingCode: await codeFor(2) },
+    body: { name: "Bob", tableNumber: 2 },
     csrf: true
   });
   check("second diner books another table", intruderBook.status === 200, `status ${intruderBook.status}`);
@@ -417,10 +411,9 @@ async function main() {
   const racerB = new Client(base);
   await racerA.csrf();
   await racerB.csrf();
-  const raceCode = await codeFor(3);
   const [raceA, raceB] = await Promise.all([
-    racerA.req("POST", "/api/bookTable", { body: { name: "R1", tableNumber: 3, bookingCode: raceCode }, csrf: true }),
-    racerB.req("POST", "/api/bookTable", { body: { name: "R2", tableNumber: 3, bookingCode: raceCode }, csrf: true })
+    racerA.req("POST", "/api/bookTable", { body: { name: "R1", tableNumber: 3 }, csrf: true }),
+    racerB.req("POST", "/api/bookTable", { body: { name: "R2", tableNumber: 3 }, csrf: true })
   ]);
   const raceStatuses = [raceA.status, raceB.status].sort();
   check(
@@ -431,7 +424,7 @@ async function main() {
 
   const doublePay = new Client(base);
   await doublePay.csrf();
-  await doublePay.req("POST", "/api/bookTable", { body: { name: "Carol", tableNumber: 5, bookingCode: await codeFor(5) }, csrf: true });
+  await doublePay.req("POST", "/api/bookTable", { body: { name: "Carol", tableNumber: 5 }, csrf: true });
   await doublePay.req("POST", "/api/cart/add", { body: { menuItemId: paneerId, quantity: 2 }, csrf: true });
   const pays = await Promise.all([
     doublePay.req("POST", "/api/checkout", { csrf: true }),
@@ -457,7 +450,7 @@ async function main() {
   const mass = new Client(base);
   await mass.csrf();
   const massBook = await mass.req("POST", "/api/bookTable", {
-    body: { name: "Mallory", tableNumber: 4, bookingCode: await codeFor(4), isVacant: false, role: "admin", tableSessionId: "x" },
+    body: { name: "Mallory", tableNumber: 4, isVacant: false, role: "admin", tableSessionId: "x" },
     csrf: true
   });
   const massSession = await mass.req("GET", "/api/admin/session");
@@ -469,7 +462,7 @@ async function main() {
   const ghost = new Client(base);
   await ghost.csrf();
   const ghostBook = await ghost.req("POST", "/api/bookTable", {
-    body: { name: "Ghost", tableNumber: 99, bookingCode: "000000" },
+    body: { name: "Ghost", tableNumber: 99 },
     csrf: true
   });
   check("booking a non-existent table is refused", ghostBook.status === 409, `status ${ghostBook.status}`);

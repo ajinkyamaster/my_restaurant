@@ -9,11 +9,10 @@ test("demo-scale concurrency: booking, cart, checkout and reads", async (t) => {
     expectStatus(await manager.login("manager"), 200);
     const contenders = await Promise.all(Array.from({ length: 12 }, async () => app.client().init()));
 
-    await t.test("12 simultaneous claims allow exactly one diner", async () => {
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${app.tableIds[0]}/booking-code`, {}), 200).code;
+    await t.test("12 simultaneous QR and manual claims allow exactly one diner", async () => {
         const results = await Promise.allSettled(contenders.map((client, i) => client.request("POST",
-            "/api/bookTable", { name: `Diner ${i}`, tableNumber: 1, bookingCode: code })));
+            i % 2 ? "/api/bookTable" : `/api/qr-tables/${app.qrTokens[0]}/book`,
+            i % 2 ? { name: `Diner ${i}`, tableNumber: 1 } : { name: `Diner ${i}` })));
         assert.ok(results.every((result) => result.status === "fulfilled"), "no rejected HTTP promises");
         const responses = results.map((result) => result.value);
         assert.equal(responses.filter((result) => result.status === 200).length, 1);
@@ -48,7 +47,7 @@ test("demo-scale concurrency: booking, cart, checkout and reads", async (t) => {
 
     await t.test("60 parallel read requests remain healthy within a demo budget", async () => {
         const reader = await app.client().init();
-        const paths = ["/api/health", "/api/menu", "/api/tables"];
+        const paths = ["/api/health", "/api/menu", `/api/qr-tables/${app.qrTokens[2]}`];
         const started = Date.now();
         const requests = Array.from({ length: 60 }, (_, i) => reader.request("GET", paths[i % paths.length],
             undefined, { timeoutMs: 15000 }));
@@ -64,10 +63,8 @@ test("demo-scale concurrency: booking, cart, checkout and reads", async (t) => {
 
     await t.test("12 concurrent demo online checkouts capture one order", async () => {
         const diner = await app.client().init();
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${app.tableIds[1]}/booking-code`, {}), 200).code;
-        expectStatus(await diner.request("POST", "/api/bookTable",
-            { name: "Online diner", tableNumber: 2, bookingCode: code }), 200);
+        expectStatus(await diner.request("POST", `/api/qr-tables/${app.qrTokens[1]}/book`,
+            { name: "Online diner" }), 200);
         expectStatus(await diner.request("POST", "/api/cart/add",
             { menuItemId: String(app.itemId), quantity: 1 }), 200);
         const responses = await Promise.allSettled(Array.from({ length: 12 }, () =>

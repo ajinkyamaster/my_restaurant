@@ -45,6 +45,8 @@ const ensureIndexes = async () => {
         ["bookings", { archivedAt: -1, _id: -1 }, { name: "idx_bookings_archive" }],
         ["bookings", { tableSessionId: 1 }, { name: "idx_bookings_session" }],
         ["bookingRequests", { tokenHash: 1 }, { unique: true, name: "uniq_booking_request_token" }],
+        ["tables", { qrToken: 1 }, { unique: true, name: "uniq_table_qr_token",
+            partialFilterExpression: { qrToken: { $type: "string" } } }],
         ["bookingRequests", { tableNumber: 1 }, { unique: true, name: "uniq_approved_request_table",
             partialFilterExpression: { status: { $in: ["APPROVED", "CLAIMING"] } } }],
         ["bookingRequests", { purgeAt: 1 }, { expireAfterSeconds: 0, name: "ttl_booking_request_purge" }],
@@ -86,6 +88,14 @@ const dropLegacySessionTtl = async () => {
 };
 
 const migrateLegacyData = async () => {
+    await db.collection("tables").updateMany({ bookingCodeHash: { $exists: true } },
+        { $unset: { bookingCodeHash: "", bookingCodeExpiresAt: "" } });
+    const missingQr = await db.collection("tables").find({ qrToken: { $exists: false } },
+        { projection: { _id: 1 } }).toArray();
+    for (const table of missingQr) {
+        await db.collection("tables").updateOne({ _id: table._id, qrToken: { $exists: false } },
+            { $set: { qrToken: require("node:crypto").randomBytes(32).toString("base64url") } });
+    }
     await db.collection("tables").updateMany(
         { state: { $exists: false }, isVacant: true },
         { $set: { state: "AVAILABLE" } }

@@ -16,10 +16,9 @@ test("smoke: restaurant opens, serves one diner and closes the day", async (t) =
     assert.equal(expectStatus(await diner.request("GET", "/api/menu"), 200).length, 1);
     expectStatus(await admin.login("admin"), 200);
     expectStatus(await manager.login("manager"), 200);
-    const code = expectStatus(await manager.request("POST",
-        `/api/manager/tables/${app.tableIds[0]}/booking-code`, {}), 200).code;
-    expectStatus(await diner.request("POST", "/api/bookTable",
-        { name: "Smoke diner", tableNumber: 1, bookingCode: code }), 200);
+    expectStatus(await diner.request("GET", `/api/qr-tables/${app.qrTokens[0]}`), 200);
+    expectStatus(await diner.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`,
+        { name: "Smoke diner" }), 200);
     expectStatus(await diner.request("POST", "/api/cart/add",
         { menuItemId: String(app.itemId), quantity: 1 }), 200);
     const order = expectStatus(await diner.request("POST", "/api/checkout", {}), 200);

@@ -13,19 +13,18 @@ test("failure handling: validation, unhealthy dependencies and rejected promises
     expectStatus(await manager.login("manager"), 200);
 
     await t.test("invalid input, CSRF and unsupported routes return defined JSON errors", async () => {
-        expectStatus(await anonymous.request("POST", "/api/bookTable", "{broken",
+        expectStatus(await anonymous.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`, "{broken",
             { raw: true, headers: { "Content-Type": "application/json" } }), 400);
-        expectStatus(await anonymous.request("POST", "/api/bookTable", { name: "A" },
+        expectStatus(await anonymous.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`, { name: "A" },
             { noCsrf: true }), 403);
-        expectStatus(await anonymous.request("POST", "/api/bookTable", { name: "A" },
+        expectStatus(await anonymous.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`, { name: "A" },
             { origin: "https://malicious.invalid" }), 403);
         expectStatus(await admin.request("POST", "/api/admin/menu/update",
             { id: { $gt: "" }, name: "Soup", price: 1 }), 400);
         expectStatus(await manager.request("POST", "/api/manager/tables/invalid/ready", {}), 400);
-        expectStatus(await manager.request("POST", "/api/manager/tables/invalid/booking-code", {}), 400);
         expectStatus(await anonymous.request("POST", "/api/not-an-endpoint", {}), 404);
         const oversized = JSON.stringify({ junk: "x".repeat(70000) });
-        expectStatus(await anonymous.request("POST", "/api/bookTable", oversized,
+        expectStatus(await anonymous.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`, oversized,
             { raw: true, headers: { "Content-Type": "application/json" } }), 413);
     });
 
@@ -89,10 +88,8 @@ test("failure handling: validation, unhealthy dependencies and rejected promises
     });
 
     await t.test("failed checkout can be retried without a duplicate order", async () => {
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${app.tableIds[0]}/booking-code`, {}), 200).code;
-        expectStatus(await guest.request("POST", "/api/bookTable",
-            { name: "Retry guest", tableNumber: 1, bookingCode: code }), 200);
+        expectStatus(await guest.request("POST", `/api/qr-tables/${app.qrTokens[0]}/book`,
+            { name: "Retry guest" }), 200);
         expectStatus(await guest.request("POST", "/api/cart/add",
             { menuItemId: String(app.itemId), quantity: 1 }), 200);
         const orders = require("../../models/orders");
@@ -113,18 +110,17 @@ test("failure handling: validation, unhealthy dependencies and rejected promises
     });
 
     await t.test("mock gateway outage preserves the order and recovers on retry", async () => {
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${app.tableIds[1]}/booking-code`, {}), 200).code;
-        expectStatus(await guest.request("POST", "/api/bookTable",
-            { name: "Online retry guest", tableNumber: 2, bookingCode: code }), 200);
-        expectStatus(await guest.request("POST", "/api/cart/add",
+        const onlineGuest = await app.client().init();
+        expectStatus(await onlineGuest.request("POST", `/api/qr-tables/${app.qrTokens[1]}/book`,
+            { name: "Online retry guest" }), 200);
+        expectStatus(await onlineGuest.request("POST", "/api/cart/add",
             { menuItemId: String(app.itemId), quantity: 1 }), 200);
         const originalFetch = global.fetch;
         global.fetch = (url, options) => String(url).endsWith("/api/mock-gateway/charge") ?
             Promise.resolve(new Response(JSON.stringify({ error: "mock outage" }),
                 { status: 503, headers: { "Content-Type": "application/json" } })) : originalFetch(url, options);
         try {
-            expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 503);
+            expectStatus(await onlineGuest.request("POST", "/api/checkout", { mode: "ONLINE" }), 503);
         } finally {
             global.fetch = originalFetch;
         }
@@ -132,23 +128,21 @@ test("failure handling: validation, unhealthy dependencies and rejected promises
         assert.equal(pending.payment.status, "PENDING");
         expectStatus(await manager.request("POST", "/api/manager/acceptOrder",
             { orderId: String(pending._id) }), 409);
-        assert.equal(expectStatus(await guest.request("GET", "/api/cart"), 200).cart.length, 1);
-        expectStatus(await guest.request("POST", "/api/endSession", {}), 409);
+        assert.equal(expectStatus(await onlineGuest.request("GET", "/api/cart"), 200).cart.length, 1);
+        expectStatus(await onlineGuest.request("POST", "/api/endSession", {}), 409);
         expectStatus(await admin.request("POST", "/api/admin/reset", {}), 409);
-        expectStatus(await guest.request("POST", "/api/checkout", { mode: "CASH" }), 409);
-        const retry = expectStatus(await guest.request("POST", "/api/checkout", { mode: "ONLINE" }), 200);
+        expectStatus(await onlineGuest.request("POST", "/api/checkout", { mode: "CASH" }), 409);
+        const retry = expectStatus(await onlineGuest.request("POST", "/api/checkout", { mode: "ONLINE" }), 200);
         assert.equal(retry.orderId, String(pending._id));
         assert.equal(retry.payment.status, "CAPTURED");
         assert.equal(await app.db.collection("orders").countDocuments({ tableNumber: 2 }), 1);
-        expectStatus(await guest.request("POST", "/api/endSession", {}), 200);
+        expectStatus(await onlineGuest.request("POST", "/api/endSession", {}), 200);
     });
 
     await t.test("stale online checkout is settled by reconciliation", async () => {
         const diner = await app.client().init();
-        const code = expectStatus(await manager.request("POST",
-            `/api/manager/tables/${app.tableIds[2]}/booking-code`, {}), 200).code;
-        expectStatus(await diner.request("POST", "/api/bookTable",
-            { name: "Interrupted guest", tableNumber: 3, bookingCode: code }), 200);
+        expectStatus(await diner.request("POST", `/api/qr-tables/${app.qrTokens[2]}/book`,
+            { name: "Interrupted guest" }), 200);
         expectStatus(await diner.request("POST", "/api/cart/add",
             { menuItemId: String(app.itemId), quantity: 1 }), 200);
         const orders = require("../../models/orders");

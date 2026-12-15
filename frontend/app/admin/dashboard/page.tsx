@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import AdminLayout from "@/components/AdminLayout";
 import { fetchDashboard, endOfDayReset } from "@/utils/adminApi";
@@ -27,14 +27,18 @@ export default function AdminDashboardPage() {
   const [resetting, setResetting] = useState(false);
   const [msg, setMsg] = useState("");
 
-  const load = () => {
+  const load = useCallback(() => {
     fetchDashboard()
-      .then((data) => setStats(data.stats))
+      .then((data) => { setStats(data.stats); setError(""); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  };
+  }, []);
 
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 15000);
+    return () => clearInterval(timer);
+  }, [load]);
 
   const handleReset = async () => {
     if (!confirm("Close the service day? Orders and bookings will be archived. Occupied tables will need cleaning confirmation.")) return;

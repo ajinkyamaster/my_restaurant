@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const bcrypt = require("bcryptjs");
+const crypto = require("node:crypto");
 const { MongoMemoryServer } = require("mongodb-memory-server");
 
 const ADMIN_PASSWORD = "AdminPass123";
@@ -9,7 +10,9 @@ const MANAGER_PASSWORD = "ManagerPass123";
 
 function normalizeRoute(method, url) {
     const pathname = new URL(url, "http://localhost").pathname;
-    return `${method.toUpperCase()} ${pathname.replace(/\/[a-f0-9]{24}(?=\/|$)/gi, "/:id")}`;
+    return `${method.toUpperCase()} ${pathname
+        .replace(/\/[A-Za-z0-9_-]{43}(?=\/|$)/g, "/:token")
+        .replace(/\/[a-f0-9]{24}(?=\/|$)/gi, "/:id")}`;
 }
 
 function registeredRoutes() {
@@ -102,10 +105,13 @@ async function fixture() {
     await db.collection("managers").insertOne({ username: "manager",
         password: await bcrypt.hash(MANAGER_PASSWORD, 10), tokenVersion: 0 });
     const tableIds = [];
+    const qrTokens = [];
     for (let tableNumber = 1; tableNumber <= 4; tableNumber++) {
+        const qrToken = crypto.randomBytes(32).toString("base64url");
         const result = await db.collection("tables").insertOne({ tableNumber,
-            capacity: 4, state: "AVAILABLE", isVacant: true });
+            capacity: 4, state: "AVAILABLE", isVacant: true, qrToken });
         tableIds.push(result.insertedId);
+        qrTokens.push(qrToken);
     }
     const itemId = (await db.collection("menu").insertOne({ name: "Demo meal", price: 125 })).insertedId;
     const server = require("../../app").listen(0, "127.0.0.1");
@@ -114,7 +120,7 @@ async function fixture() {
     const base = `http://127.0.0.1:${server.address().port}`;
     const coverage = new Set();
     return {
-        db, database, mongo, server, base, coverage, tableIds, itemId,
+        db, database, mongo, server, base, coverage, tableIds, qrTokens, itemId,
         client: () => new HttpClient(base, coverage),
         async close() {
             await new Promise((resolve) => server.close(resolve));

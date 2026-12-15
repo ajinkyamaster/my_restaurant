@@ -1,23 +1,16 @@
 const bookingsModel = require("../../models/bookings");
 const tablesModel = require("../../models/tables");
 const lifecycle = require("../../services/tableLifecycle");
-const { startTableSession } = require("../../services/tableSession");
+const { getTableSession, startTableSession } = require("../../services/tableSession");
 const tableSessions = require("../../models/tableSessions");
 const jwtLib = require("../../auth/jwt");
 const validate = require("../../utils/validate");
-const { ConflictError, ValidationError } = require("../../utils/errors");
-
-async function apiGetTables(req, res) {
-    await lifecycle.reconcileExpiredSessions();
-    const tables = await tablesModel.getPublicTables();
-    res.json(tables);
-}
+const { ConflictError } = require("../../utils/errors");
 
 /**
- * Book a table.
- *
- * The table is claimed with one atomic conditional update, so two people
- * scanning/entering the same table number at the same moment cannot both win.
+ * Manual fallback for a guest already directed to a table by staff.
+ * The conditional update shares the table state with QR booking, so only
+ * one of two concurrent claims can win.
  */
 async function apiBookTable(req, res) {
     const name = validate.str(req.body && req.body.name, { field: "name", min: 1, max: 60 });
@@ -26,19 +19,12 @@ async function apiBookTable(req, res) {
         min: 1,
         max: 9999
     });
-    const bookingCode = validate.str(req.body && req.body.bookingCode,
-        { field: "bookingCode", min: 6, max: 6 });
-    if (!/^\d{6}$/.test(bookingCode)) {
-        throw new ValidationError("bookingCode must be six digits");
+    if (await getTableSession(req)) {
+        throw new ConflictError("End your current visit before booking another table");
     }
 
     await lifecycle.reconcileExpiredSessions();
-    const candidate = await tablesModel.getTableByNumber(tableNumber);
-    if (!candidate) throw new ConflictError(`Table ${tableNumber} is not available`);
-
-    const table = await tablesModel.claimVacantTable(
-        tableNumber, lifecycle.hashBookingCode(bookingCode, String(candidate._id))
-    );
+    const table = await tablesModel.claimVacantByNumber(tableNumber);
     if (!table) {
         throw new ConflictError(`Table ${tableNumber} is not available`);
     }
@@ -67,6 +53,5 @@ async function apiBookTable(req, res) {
 }
 
 module.exports = {
-    apiGetTables,
     apiBookTable
 };

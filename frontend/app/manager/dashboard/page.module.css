@@ -104,22 +104,6 @@
   padding: var(--space-xl) var(--space-lg);
 }
 
-.requestSection {
-  margin-bottom: var(--space-xl);
-  padding: var(--space-lg);
-  border: 1px solid var(--border-gold);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-}
-.requestSection h2 { margin-bottom: var(--space-sm); color: var(--gold-light); }
-.requestSection > p { color: var(--text-secondary); }
-.requestGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--space-md); }
-.requestCard { display: grid; gap: var(--space-sm); padding: var(--space-md); border: 1px solid var(--border-card); border-radius: var(--radius-md); }
-.requestCard small { color: var(--text-muted); }
-.requestActions { display: flex; gap: var(--space-sm); }
-.requestActions button { padding: 0.55rem 0.9rem; border: 1px solid var(--border-gold); border-radius: var(--radius-md); background: transparent; color: var(--gold-light); cursor: pointer; }
-.requestActions button:hover { background: rgba(212, 175, 55, 0.12); }
-
 .errorMsg {
   background: rgba(231, 76, 60, 0.1);
   border: 1px solid rgba(231, 76, 60, 0.3);
@@ -305,7 +289,6 @@
 .turnoverCard .acceptBtn { border-radius: var(--radius-md); margin: 0.5rem 0; }
 .turnoverTop { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-primary); }
 .turnoverTop span { color: var(--gold); font-size: 0.8rem; }
-.tableCode { color: var(--gold-light); font-weight: 700; font-size: 1.25rem; }
 .overdue { color: var(--red-light); font-weight: 700; }
 
 /* ── Empty ────────────────────────────────────────────── */
