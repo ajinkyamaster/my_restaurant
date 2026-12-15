@@ -20,7 +20,7 @@ export default function QRBookingPage() {
               Reserve <span className={styles.gold}>Table {table}</span>
             </h1>
             <p className={styles.subtitle}>
-              Enter your name and the code from staff to begin at Table {table}.
+              Enter your name to request Table {table}. Staff will approve it on their dashboard.
             </p>
           </div>
         </section>
@@ -40,7 +40,7 @@ export default function QRBookingPage() {
                       <span className={styles.stepNum}>1</span>
                       <div>
                         <strong>Enter Your Name</strong>
-                        <p>Your table is selected via QR code. Ask staff for its code.</p>
+                        <p>Your table is selected via QR code. Wait for staff approval on this page.</p>
                       </div>
                     </li>
                     <li>
@@ -54,7 +54,7 @@ export default function QRBookingPage() {
                       <span className={styles.stepNum}>3</span>
                       <div>
                         <strong>Place & Enjoy</strong>
-                        <p>Place an order from your table and pay cash at the counter.</p>
+                        <p>Place an order from your table and choose cash or demo online payment.</p>
                       </div>
                     </li>
                   </ol>

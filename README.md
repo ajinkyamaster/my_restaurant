@@ -12,7 +12,7 @@ Built with a **Next.js** frontend and **Express.js** API backend, deployed as tw
 
 ## Overview
 
-Digitizes the dine-in workflow with staff-issued booking codes, table sessions, order stages, and predicted table readiness. No advance reservations are offered.
+Digitizes the dine-in workflow with staff-approved booking requests, table sessions, order stages, and predicted table readiness. No advance reservations are offered.
 
 **Three role-based panels:** Customer · Manager · Admin
 
@@ -47,8 +47,11 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 ## Customer Panel
 
 ### Table Booking
-- **QR-Based:** The QR page pre-fills the table number. A manager or admin issues a six-digit code for that available table and gives it to the guest. The code expires after five minutes and is consumed by the first successful booking.
-- **Manual Entry:** The guest may select a table but still needs its staff-issued code. A static QR alone does not prove physical presence.
+- **QR-Based:** The QR page pre-fills the table number. The guest enters a name and requests the table. The manager sees the request in the dashboard, confirms the guest is physically at that table, and approves it. The waiting booking page completes the booking automatically and receives the customer table session.
+- **Manual Entry:** A guest can select a vacant table and use the same approval flow. Requests expire after five minutes; approval gives the guest five more minutes to complete the booking. The manager dashboard checks for new requests every five seconds, and the guest page checks its status every two seconds.
+- **Staff code fallback:** Staff can still issue a six-digit code. The guest selects **Have a staff code?** on the booking page and enters it. Codes expire after five minutes and are consumed by the first successful booking.
+
+The request is bound to an opaque, httpOnly browser cookie. Only that browser can complete its approved request. Approval alone does not occupy the table: completion atomically claims an available table, creates one session and booking, and sets its JWT cookie. A retry recovers that same session. If the guest leaves before completion, the approval expires; interrupted claims are reconciled and the table is released. A static QR or a typed table number does not prove physical presence, so staff should verify the guest before approving.
 
 ### Ordering Flow
 1. Book a table → session created (links customer, table, cart)
@@ -74,7 +77,7 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 - Secure login with JWT access and rotating refresh cookies
 - View orders and advance them through `PLACED → ACCEPTED → PREPARING → READY → SERVED`.
 - View the turnover board with predicted ready times, overdue alerts, and the estimate's data source. The board refreshes every 30 seconds.
-- Issue short-lived booking codes and mark cleaned tables ready.
+- Approve or decline booking requests, issue short-lived fallback codes, and mark cleaned tables ready.
 - Confirm cash collection or void unpaid cash orders with a reason. Each action records the manager and timestamp and can succeed only once.
 
 ---
@@ -91,7 +94,7 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 
 ## Smart Table Turnover
 
-**State machine:** `AVAILABLE → OCCUPIED → CLEANING → AVAILABLE`. Booking requires an available table and a staff-issued code. Ending a session or its three-hour expiry moves the table to cleaning. Only the manager/admin `ready` endpoint returns it to available; time estimates never bypass the cleaning check.
+**State machine:** `AVAILABLE → OCCUPIED → CLEANING → AVAILABLE`. Booking requires an available table and either manager approval of a browser-bound request or a staff-issued fallback code. Ending a session or its three-hour expiry moves the table to cleaning. Only the manager/admin `ready` endpoint returns it to available; time estimates never bypass the cleaning check.
 
 **Prediction method:** `GET /api/manager/turnover` (also available to admins) reads completed visits from the past 90 days, up to 1,000 samples. With three or more visits at a table it uses that table's median dining and cleaning times. Otherwise, with five or more restaurant visits it uses restaurant medians. Otherwise it uses 75 dining minutes and eight cleaning minutes. Samples are bounded to 15–240 dining minutes and 2–30 cleaning minutes before taking medians. The latest order stage can push an occupied table's estimate later; the predicted ready time includes cleaning. The response includes `prediction.basis`, sample count, `minutesUntilReady`, and an overdue alert after ten minutes. These are estimates for staff, not automatic release times.
 
@@ -108,9 +111,16 @@ The backend requires Node.js 20.19 or newer within the Node 20 release line.
 | `POST` | `/api/checkout` | Customer | Place an order with `{ "mode": "CASH" }` or `{ "mode": "ONLINE" }` (cash is the default) |
 | `POST` | `/api/mock-gateway/charge` | Internal server call | Delayed fake gateway response; requires the in-process service key |
 | `POST` | `/api/bookTable` | Customer | Send `name`, `tableNumber`, `bookingCode` |
+| `POST` | `/api/booking-requests` | Guest | Send `name`, `tableNumber`; create a browser-bound request |
+| `GET` | `/api/booking-requests/current` | Guest | Poll the status of this browser's request |
+| `POST` | `/api/booking-requests/complete` | Guest | Complete an approved request and receive the table JWT |
+| `POST` | `/api/booking-requests/cancel` | Guest | Cancel this browser's pending request |
+| `GET` | `/api/manager/booking-requests` | Manager | List pending requests |
+| `POST` | `/api/manager/booking-requests/:id/approve` | Manager | Approve a verified guest's request |
+| `POST` | `/api/manager/booking-requests/:id/reject` | Manager | Decline a request |
 | `POST` | `/api/endSession` | Customer | End the session and start cleaning |
 
-The code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before sharing it; a code shared remotely can still be misused during its short lifetime.
+The fallback code is stored as a keyed HMAC hash and checked together with vacancy in one MongoDB update. The customer never receives a code from a public endpoint. Staff must verify that the guest is at the table before approving a request or sharing a fallback code.
 
 The API reconciles expired sessions and interrupted cleanup on startup, every minute, and before table reads or bookings. A cleanup failure leaves a persistent marker; the customer's end request can retry it, and the reconciler retries it automatically. An expired or orphaned occupied table is sent to cleaning after payment is settled. Completed sessions are purged after 30 days; anonymous turnover samples and archived orders remain for reporting. A deployment with an old session TTL index removes that index during startup so MongoDB cannot delete active sessions before reconciliation.
 
@@ -159,7 +169,7 @@ cd frontend
 npm install
 npm run dev          # Starts Next.js on :3000
 
-# Complete backend suite (smoke, all API routes, failures, demo stress, security, turnover)
+# Complete backend suite (smoke, all API routes, booking approval, failures, demo stress, security, turnover)
 npm test
 
 # Run one category while developing

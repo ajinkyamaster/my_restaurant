@@ -13,6 +13,23 @@ const createBooking = async (bookingData) => {
     });
 };
 
+const ensureBookingForRequest = async (requestId, bookingData) => {
+    const db = getDb();
+    const { ObjectId } = require("mongodb");
+    try {
+        await db.collection(COLLECTION).updateOne(
+            { bookingRequestId: new ObjectId(requestId) },
+            { $setOnInsert: { bookingRequestId: new ObjectId(requestId),
+                customerName: bookingData.customerName, tableNumber: bookingData.tableNumber,
+                tableSessionId: bookingData.tableSessionId, status: "ACTIVE",
+                createdAt: bookingData.bookingTime } },
+            { upsert: true }
+        );
+    } catch (error) {
+        if (error.code !== 11000) throw error;
+    }
+};
+
 const getAllBookings = async () => {
     const db = getDb();
     return await db.collection(COLLECTION).find({ archivedAt: { $exists: false } })
@@ -31,6 +48,7 @@ const archiveAll = async () => getDb().collection(COLLECTION).updateMany(
 
 module.exports = {
     createBooking,
+    ensureBookingForRequest,
     getAllBookings,
     closeBySessionId,
     archiveAll

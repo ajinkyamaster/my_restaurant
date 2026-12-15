@@ -27,5 +27,8 @@ export const confirmCash = (orderId: string) => post(`/orders/${orderId}/confirm
 export const voidCash = (orderId: string, reason: string) => post(`/orders/${orderId}/void-cash`, { reason });
 
 export const fetchTurnover = () => get("/turnover");
+export const fetchManagerBookingRequests = () => get("/booking-requests");
+export const approveBookingRequest = (id: string) => post(`/booking-requests/${id}/approve`);
+export const rejectBookingRequest = (id: string) => post(`/booking-requests/${id}/reject`);
 export const issueTableCode = (id: string) => post(`/tables/${id}/booking-code`);
 export const markTableReady = (id: string) => post(`/tables/${id}/ready`);

@@ -5,6 +5,7 @@ const tables = require("../models/tables");
 const sessions = require("../models/tableSessions");
 const bookings = require("../models/bookings");
 const orders = require("../models/orders");
+const bookingRequests = require("../models/bookingRequests");
 const dayGate = require("./dayGate");
 const { settleOnlineOrder } = require("./mockPaymentGateway");
 const { ConflictError, NotFoundError } = require("../utils/errors");
@@ -63,6 +64,19 @@ async function reconcileExpiredSessions() {
 }
 
 async function reconcileExpiredSessionsWithinGate() {
+    await bookingRequests.expireOld();
+    const staleClaims = await bookingRequests.findStaleClaims();
+    for (const request of staleClaims) {
+        if (request.status === "CLAIMING") await bookingRequests.expireClaim(request._id);
+        const session = await sessions.findByBookingRequestId(request._id);
+        if (session) {
+            if (session.status === "active") await sessions.end(session._id);
+            await bookings.closeBySessionId(session._id, "EXPIRED");
+            await sessions.completeCleanup(session._id);
+        }
+        await tables.releaseUnclaimedRequest(request._id);
+        await bookingRequests.completeCleanup(request._id);
+    }
     const pendingCleanup = await sessions.findPendingCleanup();
     for (const session of pendingCleanup) {
         try {
@@ -103,6 +117,10 @@ async function reconcileExpiredSessionsWithinGate() {
     const occupied = await getDb().collection("tables").find({ state: tables.STATES.OCCUPIED }).toArray();
     for (const table of occupied) {
         if (table.occupiedAt && Date.now() - new Date(table.occupiedAt).getTime() < 60000) continue;
+        if (table.bookingRequestId) {
+            const request = await bookingRequests.findById(String(table.bookingRequestId));
+            if (request?.status === "CLAIMING" || request?.cleanupPending) continue;
+        }
         const active = await sessions.countActiveForTable(table._id);
         if (active === 0 && !(await orders.countPendingForTable(table.tableNumber))) {
             await tables.startCleaning(table._id);

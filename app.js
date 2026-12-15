@@ -124,6 +124,7 @@ app.use("/api/admin/login", loginLimiter);
 app.use("/api/manager/login", loginLimiter);
 app.use("/api/auth/refresh", refreshLimiter);
 app.use("/api/bookTable", bookingLimiter);
+app.post("/api/booking-requests", bookingLimiter);
 app.use("/api", apiLimiter);
 
 app.use("/api/auth", authApiRoutes);

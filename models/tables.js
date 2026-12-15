@@ -37,10 +37,26 @@ const claimVacantTable = async (number, hash) => getDb().collection(COLLECTION).
     { returnDocument: "after" }
 );
 
+/** Staff approved this request; the first completed booking wins the table. */
+const claimVacantForRequest = async (number, requestId) => getDb().collection(COLLECTION).findOneAndUpdate(
+    { tableNumber: number, state: STATES.AVAILABLE, isVacant: true },
+    { $set: { state: STATES.OCCUPIED, isVacant: false, occupiedAt: new Date(),
+        bookingRequestId: new ObjectId(requestId) },
+    $unset: { bookingCodeHash: "", bookingCodeExpiresAt: "", cleaningStartedAt: "" } },
+    { returnDocument: "after" }
+);
+
 /** Only booking failure compensation may return directly to AVAILABLE. */
 const releaseFailedClaim = async (id, occupiedAt) => getDb().collection(COLLECTION).updateOne(
     { _id: new ObjectId(id), state: STATES.OCCUPIED, occupiedAt },
-    { $set: { state: STATES.AVAILABLE, isVacant: true }, $unset: { occupiedAt: "" } }
+    { $set: { state: STATES.AVAILABLE, isVacant: true },
+        $unset: { occupiedAt: "", bookingRequestId: "" } }
+);
+
+const releaseUnclaimedRequest = async (requestId) => getDb().collection(COLLECTION).updateOne(
+    { bookingRequestId: new ObjectId(requestId), state: { $in: [STATES.OCCUPIED, STATES.CLEANING] } },
+    { $set: { state: STATES.AVAILABLE, isVacant: true },
+        $unset: { occupiedAt: "", cleaningStartedAt: "", bookingRequestId: "" } }
 );
 
 const startCleaning = async (id) => getDb().collection(COLLECTION).findOneAndUpdate(
@@ -53,7 +69,7 @@ const markReady = async (id) => getDb().collection(COLLECTION).findOneAndUpdate(
     { _id: new ObjectId(id), state: STATES.CLEANING },
     {
         $set: { state: STATES.AVAILABLE, isVacant: true, readyAt: new Date() },
-        $unset: { occupiedAt: "", cleaningStartedAt: "" }
+        $unset: { occupiedAt: "", cleaningStartedAt: "", bookingRequestId: "" }
     },
     { returnDocument: "before" }
 );
@@ -81,6 +97,7 @@ const invalidateBookingCodes = async () => getDb().collection(COLLECTION).update
 
 module.exports = {
     STATES, addTable, getAllTables, getPublicTables, getTableById, getTableByNumber,
-    issueBookingCode, claimVacantTable, releaseFailedClaim, startCleaning, markReady,
+    issueBookingCode, claimVacantTable, claimVacantForRequest, releaseFailedClaim,
+    releaseUnclaimedRequest, startCleaning, markReady,
     updateTable, deleteTable, startCleaningAllOccupied, invalidateBookingCodes
 };

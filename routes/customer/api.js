@@ -14,6 +14,7 @@ const {
 const { apiGetOrders } = require("../../controllers/customer/ordersController");
 const { apiGetTables, apiBookTable } = require("../../controllers/customer/tablesController");
 const { apiEndSession } = require("../../controllers/customer/sessionController");
+const bookingRequests = require("../../controllers/customer/bookingRequestController");
 const { withServiceOperation } = require("../../services/dayGate");
 
 // ─── Menu ────────────────────────────────────────────────
@@ -39,6 +40,10 @@ router.post("/checkout", withServiceOperation(apiCheckout));
 // ─── Tables / Booking ────────────────────────────────────
 router.get("/tables", apiGetTables);
 router.post("/bookTable", withServiceOperation(apiBookTable));
+router.get("/booking-requests/current", bookingRequests.getCurrent);
+router.post("/booking-requests", withServiceOperation(bookingRequests.submit));
+router.post("/booking-requests/complete", withServiceOperation(bookingRequests.complete));
+router.post("/booking-requests/cancel", withServiceOperation(bookingRequests.cancel));
 
 // ─── End Session ─────────────────────────────────────────
 router.post("/endSession", withServiceOperation(apiEndSession));

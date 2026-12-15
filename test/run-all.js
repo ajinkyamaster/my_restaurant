@@ -5,6 +5,7 @@ const path = require("node:path");
 const suites = [
     ["smoke", ["--test", "suite/smoke.test.js"]],
     ["API contract", ["--test", "suite/contract.test.js"]],
+    ["booking approval", ["--test", "suite/bookingApproval.test.js"]],
     ["failure handling", ["--test", "suite/failure.test.js"]],
     ["demo stress", ["--test", "suite/stress.test.js"]],
     ["security regression", ["security.e2e.js"]],

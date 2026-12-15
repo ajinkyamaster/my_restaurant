@@ -38,3 +38,8 @@ export const processCheckout = (mode: "CASH" | "ONLINE" = "CASH") => post("/chec
 export const fetchTables = () => get("/tables");
 export const bookTable = (name: string, tableNumber: number, bookingCode: string) =>
   post("/bookTable", { name, tableNumber, bookingCode });
+export const requestTableBooking = (name: string, tableNumber: number) =>
+  post("/booking-requests", { name, tableNumber });
+export const fetchBookingRequest = () => get("/booking-requests/current");
+export const completeTableBooking = () => post("/booking-requests/complete");
+export const cancelTableBooking = () => post("/booking-requests/cancel");

@@ -5,12 +5,15 @@ const sessions = require("../models/tableSessions");
 const bookings = require("../models/bookings");
 const orders = require("../models/orders");
 const tables = require("../models/tables");
+const bookingRequests = require("../models/bookingRequests");
 
 async function assertReadyToArchive() {
     const pending = await getDb().collection("tableSessions").countDocuments({
         status: "active", checkoutLock: true
     });
     if (pending) throw new ConflictError("Wait for in-progress checkouts before closing the day");
+    const claiming = await getDb().collection("bookingRequests").countDocuments({ status: "CLAIMING" });
+    if (claiming) throw new ConflictError("Wait for in-progress booking completions before closing the day");
     const unpaid = await getDb().collection("orders").countDocuments({
         archivedAt: { $exists: false }, "payment.status": "PENDING"
     });
@@ -20,6 +23,7 @@ async function assertReadyToArchive() {
 // Every write is idempotent so the offline recovery command can finish a
 // partially archived day after a process or database failure.
 async function archiveDay() {
+    await bookingRequests.expireAllOpen();
     await sessions.closeAllActive();
     await bookings.archiveAll();
     await orders.archiveAll();
