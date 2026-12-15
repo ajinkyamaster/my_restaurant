@@ -132,44 +132,48 @@ export default function PaymentsPage() {
                 {/* Current Cart → Pay */}
                 {cart.length > 0 && !paid && (
                   <div className={styles.checkoutCard}>
-                    <h2 className={styles.sectionTitle}>
-                      Place Your Order
-                    </h2>
-
-                    <div className={styles.checkoutItems}>
-                      {cart.map((item) => (
-                        <div key={item.menuItemId} className={styles.checkoutRow}>
-                          <span>
-                            {item.item}{" "}
-                            <span className={styles.qty}>×{item.quantity}</span>
-                          </span>
-                          <span className={styles.rowPrice}>
-                            ₹{item.totalPrice}
-                          </span>
+                    {paying && mode === "ONLINE" ? (
+                      <div className={styles.processingPanel} role="status" aria-live="polite">
+                        <div className={styles.processingSymbol} aria-hidden="true">
+                          <span>₹</span>
                         </div>
-                      ))}
-                    </div>
+                        <h2>Processing your demo payment</h2>
+                        <p>Waiting for the mock gateway to confirm ₹{grandTotal}. Please keep this page open.</p>
+                      </div>
+                    ) : (
+                      <>
+                        <h2 className={styles.sectionTitle}>Place Your Order</h2>
 
-                    <div className={styles.checkoutTotal}>
-                      <span>Total</span>
-                      <span>₹{grandTotal}</span>
-                    </div>
+                        <div className={styles.checkoutItems}>
+                          {cart.map((item) => (
+                            <div key={item.menuItemId} className={styles.checkoutRow}>
+                              <span>
+                                {item.item}{" "}
+                                <span className={styles.qty}>×{item.quantity}</span>
+                              </span>
+                              <span className={styles.rowPrice}>₹{item.totalPrice}</span>
+                            </div>
+                          ))}
+                        </div>
 
-                    <fieldset className={styles.paymentOptions} disabled={paying || pendingMode !== null}>
-                      <legend>Payment method</legend>
-                      <label><input type="radio" name="paymentMode" checked={mode === "CASH"} onChange={() => setMode("CASH")} /> Cash at counter</label>
-                      <label><input type="radio" name="paymentMode" checked={mode === "ONLINE"} onChange={() => setMode("ONLINE")} /> Online (demo gateway)</label>
-                    </fieldset>
-                    {pendingMode && <p>A payment is already in progress. Retry this method to finish checkout.</p>}
+                        <div className={styles.checkoutTotal}>
+                          <span>Total</span>
+                          <span>₹{grandTotal}</span>
+                        </div>
 
-                    <button
-                      onClick={handlePay}
-                      disabled={paying}
-                      className={styles.payBtn}
-                    >
-                      {paying ? mode === "ONLINE" ? "Processing demo payment…" : "Placing order…" :
-                        mode === "ONLINE" ? `Pay ₹${grandTotal} online (demo)` : `Place order · Pay ₹${grandTotal} at counter`}
-                    </button>
+                        <fieldset className={styles.paymentOptions} disabled={paying || pendingMode !== null}>
+                          <legend>Payment method</legend>
+                          <label><input type="radio" name="paymentMode" checked={mode === "CASH"} onChange={() => setMode("CASH")} /> Cash at counter</label>
+                          <label><input type="radio" name="paymentMode" checked={mode === "ONLINE"} onChange={() => setMode("ONLINE")} /> Online (demo gateway)</label>
+                        </fieldset>
+                        {pendingMode && <p>A payment is already in progress. Retry this method to finish checkout.</p>}
+
+                        <button onClick={handlePay} disabled={paying} className={styles.payBtn}>
+                          {paying ? "Placing order…" : mode === "ONLINE" ?
+                            `Pay ₹${grandTotal} online (demo)` : `Place order · Pay ₹${grandTotal} at counter`}
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 
